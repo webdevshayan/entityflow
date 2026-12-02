@@ -58,6 +58,32 @@ type chatRequest struct {
 	History []historyTurn `json:"history"`
 }
 
+// errInvalidMessage is the single envelope for every rejected payload:
+// malformed JSON, an empty/blank message, or one over MaxMessageRunes.
+var errInvalidMessage = errors.New("invalid_message")
+
+// parseChatRequest decodes the chat payload (capped at maxBodyBytes) and
+// validates it, returning the trimmed user message plus the conversation
+// history. Anything malformed or oversized maps to 422 invalid_message.
+func parseChatRequest(r *http.Request) (string, []llm.Message, error) {
+	var req chatRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&req); err != nil {
+		return "", nil, errInvalidMessage
+	}
+
+	message := strings.TrimSpace(req.Message)
+	if message == "" || len([]rune(message)) > MaxMessageRunes {
+		return "", nil, errInvalidMessage
+	}
+
+	messages := make([]llm.Message, 0, len(req.History)+1)
+	for _, turn := range req.History {
+		messages = append(messages, llm.Message{Role: turn.Role, Content: turn.Content})
+	}
+
+	return message, messages, nil
+}
+
 // ServeHTTP validates the BYOK header and the message, forwards the full
 // conversation context to the provider exactly once, and maps provider
 // failures to the API-wide error envelope without ever leaking the key.
@@ -70,20 +96,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req chatRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&req); err != nil {
+	message, messages, err := parseChatRequest(r)
+	if err != nil {
 		httputil.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "invalid_message"})
 		return
-	}
-	message := strings.TrimSpace(req.Message)
-	if message == "" || len([]rune(message)) > MaxMessageRunes {
-		httputil.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "invalid_message"})
-		return
-	}
-
-	messages := make([]llm.Message, 0, len(req.History)+1)
-	for _, turn := range req.History {
-		messages = append(messages, llm.Message{Role: turn.Role, Content: turn.Content})
 	}
 	messages = append(messages, llm.Message{Role: llm.RoleUser, Content: message})
 
