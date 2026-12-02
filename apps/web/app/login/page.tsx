@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 
 import { setToken } from '../../lib/auth';
+import { ApiError, postJSON } from '../../lib/api';
 
 const invalidCredentials = 'Invalid email or password';
 const networkError = 'Unable to sign in — please try again.';
@@ -24,17 +25,7 @@ export default function LoginPage() {
     setPending(true);
     setError('');
     try {
-      const response = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
-      });
-      if (!response.ok) {
-        setError(invalidCredentials);
-        return;
-      }
-
-      const data = (await response.json()) as { token?: string };
+      const data = await postJSON<{ token?: string }>('/api/auth/login', { email, password });
       if (!data.token) {
         setError(invalidCredentials);
         return;
@@ -42,8 +33,10 @@ export default function LoginPage() {
 
       setToken(data.token);
       router.push('/leads');
-    } catch {
-      setError(networkError);
+    } catch (error) {
+      setError(
+        error instanceof ApiError && error.status === 401 ? invalidCredentials : networkError,
+      );
     } finally {
       setPending(false);
     }
