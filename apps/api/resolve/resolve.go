@@ -82,14 +82,14 @@ func (h *resolveHandler) handleResolve(w http.ResponseWriter, r *http.Request) {
 	entities := make([]entity, 0, len(tenantLeads))
 	inCluster := make([]bool, len(tenantLeads))
 	for _, cluster := range candidateClusters(tenantLeads) {
-		verdict, err := h.provider.Adjudicate(r.Context(), buildPrompt(clusterMembers(tenantLeads, cluster)), apiKey)
+		members := clusterMembers(tenantLeads, cluster)
+		verdict, err := h.provider.Adjudicate(r.Context(), buildPrompt(members), apiKey)
 		if err != nil {
 			log.Printf("resolve: provider adjudication failed: %s", redact(err.Error(), apiKey))
 			writeProviderError(w, apiKey, err)
 			return
 		}
 
-		members := clusterMembers(tenantLeads, cluster)
 		for _, idx := range cluster {
 			inCluster[idx] = true
 		}
