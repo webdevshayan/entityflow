@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LeadsDashboard } from '@/components/LeadsDashboard';
@@ -63,6 +63,7 @@ describe('LeadsDashboard', () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.unstubAllGlobals();
   });
 
@@ -87,6 +88,7 @@ describe('LeadsDashboard', () => {
   it('pagination: clicking next requests page=2 and the indicator reflects the change; prev returns to page=1', async () => {
     fetchMock.mockResolvedValueOnce(okResponse(envelope([ada], 1, 2, 1)));
     fetchMock.mockResolvedValueOnce(okResponse(envelope([grace], 2, 2, 1)));
+    fetchMock.mockResolvedValueOnce(okResponse(envelope([ada], 1, 2, 1)));
 
     render(<LeadsDashboard />);
     await screen.findByText('Ada Lovelace');
