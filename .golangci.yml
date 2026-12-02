@@ -1,0 +1,21 @@
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: standard
+  enable:
+    # security-obsessed: hardcoded creds, weak crypto, unsafe temp files, SQL string concat
+    - gosec
+    - revive
+    - misspell
+  exclusions:
+    paths:
+      - apps/web
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
