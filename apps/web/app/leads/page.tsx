@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 
+import { CsvUpload } from '@/components/CsvUpload';
 import { LeadsDashboard } from '@/components/LeadsDashboard';
 
 export const metadata: Metadata = {
@@ -12,6 +13,7 @@ export default function LeadsPage() {
     <main>
       <h1>Leads</h1>
       <LeadsDashboard />
+      <CsvUpload />
     </main>
   );
 }
