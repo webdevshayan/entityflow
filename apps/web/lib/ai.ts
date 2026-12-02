@@ -21,13 +21,15 @@ export async function resolveLeads(leadIds: string[]): Promise<ResolveResponse> 
   });
   const body: unknown = await resp.json();
   if (!resp.ok) {
-    throw new Error(errorMessage(body));
+    throw new Error(apiErrorMessage(body));
   }
 
   return body as ResolveResponse;
 }
 
-function errorMessage(body: unknown): string {
+// Shared mapping of a non-2xx API envelope to a user-safe message. Exported
+// for the other lib clients (lib/resolve.ts).
+export function apiErrorMessage(body: unknown): string {
   if (typeof body === 'object' && body !== null && 'error' in body) {
     return String((body as { error: unknown }).error);
   }
