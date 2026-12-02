@@ -4,11 +4,11 @@
 package leads
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"sync"
 	"time"
+
+	"github.com/webdevshayan/entityflow/apps/api/internal/ids"
 )
 
 // Lead is the CRM record every later feature reads and writes. JSON uses
@@ -61,7 +61,7 @@ func (s *InMemoryStore) Create(lead Lead) (Lead, error) {
 	defer s.mu.Unlock()
 
 	now := time.Now().UTC()
-	lead.ID = newID()
+	lead.ID = ids.New()
 	lead.CreatedAt = now
 	lead.UpdatedAt = now
 	s.byTenant[lead.TenantID] = append(s.byTenant[lead.TenantID], lead)
@@ -167,14 +167,4 @@ func applyChanges(lead *Lead, changes Lead) {
 	if changes.Notes != "" {
 		lead.Notes = changes.Notes
 	}
-}
-
-// newID returns a random 128-bit hex id (no UUID dependency needed).
-func newID() string {
-	buf := make([]byte, 16)
-	if _, err := rand.Read(buf); err != nil {
-		panic(err) // crypto/rand failure is unrecoverable for identity
-	}
-
-	return hex.EncodeToString(buf)
 }
