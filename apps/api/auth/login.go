@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/webdevshayan/entityflow/apps/api/internal/httputil"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -17,23 +18,23 @@ const tokenTTL = 15 * time.Minute
 func (h *authHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	creds, err := decodeCredentials(w, r)
 	if err != nil {
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "invalid_request"})
+		httputil.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "invalid_request"})
 		return
 	}
 
 	user, found := h.store.UserByEmail(creds.Email)
 	if !found || !passwordMatches(user.PasswordHash, creds.Password) {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_credentials"})
+		httputil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_credentials"})
 		return
 	}
 
 	token, err := h.issueToken(user.ID)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
+		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]string{"token": token})
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"token": token})
 }
 
 // passwordMatches reports whether the plaintext verifies against the stored

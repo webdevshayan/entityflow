@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/webdevshayan/entityflow/apps/api/auth"
+	"github.com/webdevshayan/entityflow/apps/api/internal/httputil"
 )
 
 // NewMux wires every API route in one place so routing stays flat and easy
@@ -30,7 +31,7 @@ func NewMux(store auth.UserStore, secret string) http.Handler {
 // listLeads is an authenticated placeholder — issue #4 replaces it with the
 // real leads CRUD.
 func listLeads(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"leads": []any{}})
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"leads": []any{}})
 }
 
 // portFromEnv returns the listen port from PORT, falling back to 8080 for

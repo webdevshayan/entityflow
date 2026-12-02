@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/webdevshayan/entityflow/apps/api/internal/httputil"
 )
 
 // RequireAuth wraps a handler so it only serves requests carrying a valid,
@@ -50,5 +51,5 @@ func validToken(token, secret string) bool {
 }
 
 func unauthorized(w http.ResponseWriter) {
-	writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_token"})
+	httputil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_token"})
 }
