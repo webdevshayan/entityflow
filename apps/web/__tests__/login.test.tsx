@@ -1,0 +1,133 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import LoginPage from '../app/login/page';
+import { clearToken, getToken } from '../lib/auth';
+
+const pushMock = vi.fn();
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: pushMock }),
+}));
+
+function jsonBody(payload: unknown, status: number): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function fillForm(email: string, password: string) {
+  fireEvent.change(screen.getByLabelText(/email/i), { target: { value: email } });
+  fireEvent.change(screen.getByLabelText(/password/i), { target: { value: password } });
+}
+
+describe('login page', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    clearToken();
+    pushMock.mockClear();
+    fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    cleanup(); // vitest runs without globals: true, so RTL's auto-cleanup never registers
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    clearToken();
+  });
+
+  it('renders the email input, password input, and submit button', () => {
+    render(<LoginPage />);
+
+    expect(screen.getByLabelText(/email/i)).toBeTruthy();
+    expect(screen.getByLabelText(/password/i)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /sign in/i })).toBeTruthy();
+  });
+
+  it('posts the entered credentials to /api/auth/login', async () => {
+    fetchMock.mockResolvedValue(jsonBody({ token: 'jwt-token' }, 200));
+    render(<LoginPage />);
+    fillForm('ada@example.com', 'correct horse battery');
+
+    fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(fetchMock).toHaveBeenCalledWith('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'ada@example.com', password: 'correct horse battery' }),
+    });
+  });
+
+  it('stores the token in memory and routes to /leads on success', async () => {
+    fetchMock.mockResolvedValue(jsonBody({ token: 'jwt-token' }, 200));
+    render(<LoginPage />);
+    fillForm('ada@example.com', 'correct horse battery');
+
+    fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+
+    await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/leads'));
+    expect(getToken()).toBe('jwt-token');
+  });
+
+  it('shows a visible alert with the invalid-credentials error on 401', async () => {
+    fetchMock.mockResolvedValue(jsonBody({ error: 'invalid_credentials' }, 401));
+    render(<LoginPage />);
+    fillForm('ada@example.com', 'not the password');
+
+    fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Invalid email or password');
+    expect(getToken()).toBe('');
+    expect(pushMock).not.toHaveBeenCalled();
+  });
+
+  it('disables the submit button and shows a spinner while the request is pending', async () => {
+    let resolveFetch!: (response: Response) => void;
+    fetchMock.mockReturnValue(
+      new Promise<Response>((resolve) => {
+        resolveFetch = resolve;
+      }),
+    );
+    render(<LoginPage />);
+    fillForm('ada@example.com', 'correct horse battery');
+    const button = screen.getByRole('button', { name: /sign in/i });
+
+    fireEvent.click(button);
+
+    expect(button.disabled).toBe(true);
+    expect(screen.getByText(/signing in/i)).toBeTruthy();
+
+    resolveFetch(jsonBody({ token: 'jwt-token' }, 200));
+    await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/leads'));
+    expect(button.disabled).toBe(false);
+  });
+
+  it('does not call fetch when the email or password is empty', () => {
+    render(<LoginPage />);
+
+    fillForm('', 'correct horse battery');
+    fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fillForm('ada@example.com', '');
+    fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('never writes the token to localStorage', async () => {
+    const setItemSpy = vi.spyOn(window.localStorage, 'setItem');
+    fetchMock.mockResolvedValue(jsonBody({ token: 'jwt-token' }, 200));
+    render(<LoginPage />);
+    fillForm('ada@example.com', 'correct horse battery');
+
+    fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+
+    await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/leads'));
+    expect(setItemSpy).not.toHaveBeenCalled();
+  });
+});
