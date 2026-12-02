@@ -14,7 +14,7 @@ import (
 	"github.com/webdevshayan/entityflow/apps/api/leads"
 )
 
-const testSecret = "leads-test-secret"
+const testSecret = "test-signing-secret"
 
 // mounted returns the handler under test: the real auth middleware in front
 // of the real leads handler, sharing one store the tests can inspect.
