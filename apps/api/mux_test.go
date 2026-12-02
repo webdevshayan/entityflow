@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/webdevshayan/entityflow/apps/api/auth"
+	"github.com/webdevshayan/entityflow/apps/api/internal/llm"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
 )
 
@@ -31,6 +33,14 @@ func signHS256(t *testing.T, secret, subject string) string {
 	return signed
 }
 
+// stubProvider keeps the wiring test honest without any real LLM call: the
+// protection cases below never reach the chat handler.
+type stubProvider struct{}
+
+func (stubProvider) Complete(_ context.Context, _ []llm.Message, _ string) (string, error) {
+	return "ok", nil
+}
+
 // TestAuthMiddlewareRoutes: /api/health and /api/auth/* are public; every
 // other /api route requires a valid JWT.
 func TestAuthMiddlewareRoutes(t *testing.T) {
@@ -45,7 +55,7 @@ func TestAuthMiddlewareRoutes(t *testing.T) {
 		t.Fatalf("seed user: %v", err)
 	}
 
-	handler := NewMux(store, leads.NewInMemoryStore(), wiringSecret)
+	handler := NewMux(store, leads.NewInMemoryStore(), stubProvider{}, wiringSecret)
 
 	tests := []struct {
 		name   string
@@ -84,6 +94,16 @@ func TestAuthMiddlewareRoutes(t *testing.T) {
 		{
 			name: "protected route accepts valid token", method: http.MethodGet, target: "/api/leads",
 			token: "Bearer " + signHS256(t, wiringSecret, user.ID), want: http.StatusOK,
+		},
+		{
+			name: "chat rejects missing token", method: http.MethodPost, target: "/api/chat",
+			body: `{"message":"hello"}`,
+			want: http.StatusUnauthorized,
+		},
+		{
+			name: "chat rejects garbage token", method: http.MethodPost, target: "/api/chat",
+			body: `{"message":"hello"}`, token: "Bearer garbage",
+			want: http.StatusUnauthorized,
 		},
 	}
 
