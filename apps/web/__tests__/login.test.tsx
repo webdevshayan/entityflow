@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import LoginPage from '../app/login/page';
@@ -33,6 +33,7 @@ describe('login page', () => {
   });
 
   afterEach(() => {
+    cleanup(); // vitest runs without globals: true, so RTL's auto-cleanup never registers
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     clearToken();
@@ -88,7 +89,7 @@ describe('login page', () => {
   it('disables the submit button and shows a spinner while the request is pending', async () => {
     let resolveFetch!: (response: Response) => void;
     fetchMock.mockReturnValue(
-      new Promise<Response>(resolve => {
+      new Promise<Response>((resolve) => {
         resolveFetch = resolve;
       }),
     );
