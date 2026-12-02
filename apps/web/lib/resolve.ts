@@ -2,7 +2,7 @@
 // carries the BYOK header from #9's store via aiHeaders(). Merges and
 // dismisses happen only when invoked from a user action — nothing here
 // fires on its own.
-import { aiHeaders } from './ai';
+import { aiHeaders, apiErrorMessage } from './ai';
 
 export interface Suggestion {
   id: string;
@@ -15,11 +15,7 @@ async function resolveFetch(url: string, init: RequestInit): Promise<unknown> {
   const resp = await fetch(url, init);
   const body: unknown = await resp.json();
   if (!resp.ok) {
-    const message =
-      typeof body === 'object' && body !== null && 'error' in body
-        ? String((body as { error: unknown }).error)
-        : 'resolve_request_failed';
-    throw new Error(message);
+    throw new Error(apiErrorMessage(body));
   }
 
   return body;

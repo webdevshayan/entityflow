@@ -17,7 +17,9 @@ function confidenceLabel(confidence: number): string {
 }
 
 function badgeClassName(confidence: number): string {
-  return confidence < LOW_CONFIDENCE ? 'confidence-badge confidence-badge-warning' : 'confidence-badge';
+  return confidence < LOW_CONFIDENCE
+    ? 'confidence-badge confidence-badge-warning'
+    : 'confidence-badge';
 }
 
 function badgeAriaLabel(confidence: number): string {
@@ -64,11 +66,7 @@ export default function ResolutionView() {
   };
 
   if (error !== '') {
-    return (
-      <p role="alert">
-        {error} Check your LLM API key in Settings.
-      </p>
-    );
+    return <p role="alert">{error} Check your LLM API key in Settings.</p>;
   }
 
   return (
@@ -78,7 +76,10 @@ export default function ResolutionView() {
         {suggestions.map((suggestion) => (
           <li key={suggestion.id} aria-label={`Suggestion: ${suggestion.name}`}>
             <h3>{suggestion.name}</h3>
-            <span className={badgeClassName(suggestion.confidence)} aria-label={badgeAriaLabel(suggestion.confidence)}>
+            <span
+              className={badgeClassName(suggestion.confidence)}
+              aria-label={badgeAriaLabel(suggestion.confidence)}
+            >
               {confidenceLabel(suggestion.confidence)}
             </span>
             <ul>
