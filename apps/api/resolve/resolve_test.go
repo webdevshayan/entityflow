@@ -73,12 +73,12 @@ type capturedCall struct {
 // prompt arrived exactly once, and replies with a configurable status plus a
 // configurable JSON body.
 type providerMock struct {
-	srv    *httptest.Server
-	mu     sync.Mutex
-	calls  []capturedCall
-	delay  time.Duration
-	status int
-	fields map[string]string
+	srv     *httptest.Server
+	mu      sync.Mutex
+	calls   []capturedCall
+	delay   time.Duration
+	status  int
+	rawBody string
 }
 
 // newProviderMock builds a mock that answers every adjudication with the
@@ -94,15 +94,15 @@ func newProviderMock(t *testing.T, status int, content string) *providerMock {
 		t.Fatalf("marshal mock envelope: %v", err)
 	}
 
-	return newProviderMockCustom(t, status, map[string]string{"raw": string(inner)}, 0)
+	return newProviderMockCustom(t, status, string(inner), 0)
 }
 
 // newProviderMockCustom is the configurable variant: rawBody replaces the
 // whole response body, delay stalls every reply (for the timeout test).
-func newProviderMockCustom(t *testing.T, status int, rawBody map[string]string, delay time.Duration) *providerMock {
+func newProviderMockCustom(t *testing.T, status int, rawBody string, delay time.Duration) *providerMock {
 	t.Helper()
 
-	m := &providerMock{delay: delay, status: status, fields: rawBody}
+	m := &providerMock{delay: delay, status: status, rawBody: rawBody}
 	m.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		m.mu.Lock()
@@ -115,8 +115,8 @@ func newProviderMockCustom(t *testing.T, status int, rawBody map[string]string, 
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(m.status)
-		if len(m.fields) > 0 {
-			_ = json.NewEncoder(w).Encode(m.fields)
+		if m.rawBody != "" {
+			_, _ = w.Write([]byte(m.rawBody))
 		}
 	}))
 	t.Cleanup(m.srv.Close)
@@ -376,7 +376,7 @@ func TestResolveProvider5xxMapsTo502(t *testing.T) {
 	seedLead(t, store, "Acme Corp", "Acme Corp", "billing@acme.com")
 	seedLead(t, store, "Acme Corp.", "Acme Corp.", "billing@acme.com")
 
-	mock := newProviderMockCustom(t, 500, map[string]string{"error": "upstream boom"}, 0)
+	mock := newProviderMockCustom(t, 500, `{"error":"upstream boom"}`, 0)
 	h := handlerWith(store, providerFromMock(mock))
 
 	rec := postResolve(t, h, testKey)
@@ -399,7 +399,7 @@ func TestResolveProviderTimeoutMapsTo502(t *testing.T) {
 	seedLead(t, store, "Acme Corp", "Acme Corp", "billing@acme.com")
 	seedLead(t, store, "Acme Corp.", "Acme Corp.", "billing@acme.com")
 
-	mock := newProviderMockCustom(t, 200, map[string]string{"raw": `{"choices":[{"message":{"content":"{\"merge\": true, \"confidence\": 0.9}"}}]}`}, 400*time.Millisecond)
+	mock := newProviderMockCustom(t, 200, `{"choices":[{"message":{"content":"{\"merge\": true, \"confidence\": 0.9}"}}]}`, 400*time.Millisecond)
 	slow := NewHTTPProvider(mock.srv.URL, 50*time.Millisecond)
 	h := handlerWith(store, slow)
 
@@ -420,9 +420,7 @@ func TestResolveProvider401MapsTo402(t *testing.T) {
 	seedLead(t, store, "Acme Corp", "Acme Corp", "billing@acme.com")
 	seedLead(t, store, "Acme Corp.", "Acme Corp.", "billing@acme.com")
 
-	mock := newProviderMockCustom(t, 401, map[string]string{
-		"error": "invalid key " + testKey + " rejected by provider",
-	}, 0)
+	mock := newProviderMockCustom(t, 401, `{"error":{"message":"invalid key `+testKey+` rejected by provider"}}`, 0)
 	h := handlerWith(store, providerFromMock(mock))
 
 	rec := postResolve(t, h, testKey)
@@ -463,8 +461,8 @@ func TestResolveKeyNeverInLogsOrErrorBodies(t *testing.T) {
 	seedLead(t, store, "Acme Corp", "Acme Corp", "billing@acme.com")
 	seedLead(t, store, "Acme Corp.", "Acme Corp.", "billing@acme.com")
 
-	rejecting := newProviderMockCustom(t, 401, map[string]string{"error": "invalid key " + testKey}, 0)
-	failing := newProviderMockCustom(t, 500, map[string]string{"error": "boom " + testKey}, 0)
+	rejecting := newProviderMockCustom(t, 401, `{"error":{"message":"invalid key `+testKey+`"}}`, 0)
+	failing := newProviderMockCustom(t, 500, `{"error":{"message":"boom `+testKey+`"}}`, 0)
 
 	for name, h := range map[string]http.Handler{
 		"provider-401": handlerWith(store, providerFromMock(rejecting)),

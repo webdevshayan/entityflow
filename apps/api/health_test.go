@@ -44,7 +44,7 @@ func TestHealthHandler(t *testing.T) {
 			req := httptest.NewRequest(tt.method, tt.target, nil)
 			rec := httptest.NewRecorder()
 
-			NewMux(nil, leads.NewInMemoryStore(), "test-secret").ServeHTTP(rec, req)
+			NewMux(nil, leads.NewInMemoryStore(), nil, "test-secret").ServeHTTP(rec, req)
 
 			if rec.Code != tt.wantCode {
 				t.Errorf("status = %d, want %d", rec.Code, tt.wantCode)
