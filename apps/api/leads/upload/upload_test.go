@@ -146,7 +146,16 @@ func TestUploadImportsValidCSVAndScopesTenant(t *testing.T) {
 	if total != 2 {
 		t.Fatalf("stored rows = %d, want 2", total)
 	}
-	first := items[0]
+	first := leads.Lead{}
+	for _, item := range items {
+		if item.Name == "Alice" {
+			first = item
+			break
+		}
+	}
+	if first.Name != "Alice" {
+		t.Fatalf("Alice row not stored: %+v", items)
+	}
 	if first.TenantID != "tenant-a" {
 		t.Errorf("TenantID = %q, want tenant-a (the JWT sub)", first.TenantID)
 	}
