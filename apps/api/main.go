@@ -13,16 +13,22 @@ import (
 	"time"
 
 	"github.com/webdevshayan/entityflow/apps/api/auth"
+	"github.com/webdevshayan/entityflow/apps/api/chat"
+	"github.com/webdevshayan/entityflow/apps/api/internal/llm"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
 )
 
 // NewMux wires every API route in one place so routing stays flat and easy
 // to audit. Public: /api/health and /api/auth/*; every other /api route is
 // wrapped in auth.RequireAuth — new protected routes must follow the pattern.
-func NewMux(store auth.UserStore, leadsStore leads.Store, secret string) http.Handler {
+func NewMux(store auth.UserStore, leadsStore leads.Store, chatProvider llm.Client, secret string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", HealthHandler)
 	mux.Handle("/api/auth/", auth.NewAuthHandler(store, secret))
+
+	// Issue #11: BYOK chat — the user's key rides the X-LLM-API-Key header
+	// and reaches the shared llm client in memory only.
+	mux.Handle("/api/chat", auth.RequireAuth(secret)(chat.NewHandler(chatProvider)))
 
 	// One composed handler for both the exact path (create/list) and the
 	// {id} subtree (get/patch/delete); the leads mux routes by method.
@@ -42,6 +48,17 @@ func portFromEnv(raw string) int {
 	}
 
 	return n
+}
+
+// chatEndpoint returns CHAT_LLM_URL, falling back to the shared OpenAI-
+// compatible default. Only the endpoint URL is infrastructure config — the
+// user's LLM key itself never comes from the environment (BYOK grep-guard).
+func chatEndpoint() string {
+	if endpoint := os.Getenv("CHAT_LLM_URL"); endpoint != "" {
+		return endpoint
+	}
+
+	return llm.DefaultEndpoint
 }
 
 // serverSecret returns JWT_SECRET, or an ephemeral random secret so `go run .`
@@ -66,7 +83,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + strconv.Itoa(port),
-		Handler:           NewMux(auth.NewInMemoryUserStore(), leads.NewInMemoryStore(), serverSecret()),
+		Handler:           NewMux(auth.NewInMemoryUserStore(), leads.NewInMemoryStore(), llm.NewHTTPClient(chatEndpoint(), llm.DefaultTimeout), serverSecret()),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,

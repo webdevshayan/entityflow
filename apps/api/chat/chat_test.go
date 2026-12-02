@@ -83,21 +83,16 @@ func (m *providerMock) Complete(_ context.Context, messages []llm.Message, apiKe
 	return m.reply, nil
 }
 
-// newChatServer builds the full middleware chain exactly as NewMux wires it:
+// newChatHandler builds the full middleware chain exactly as NewMux wires it:
 // RequireAuth -> chat handler. The provider is the mock, never real HTTP.
-func newChatServer(mock *providerMock) *httptest.Server {
-	handler := auth.RequireAuth(testSecret)(NewHandler(mock))
-
-	return httptest.NewServer(handler)
+func newChatHandler(mock *providerMock) http.Handler {
+	return auth.RequireAuth(testSecret)(NewHandler(mock))
 }
 
-func postChat(t *testing.T, srv *httptest.Server, body string, withToken, withKey bool) *httptest.ResponseRecorder {
+func postChat(t *testing.T, h http.Handler, body string, withToken, withKey bool) *httptest.ResponseRecorder {
 	t.Helper()
 
-	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/chat", strings.NewReader(body))
-	if err != nil {
-		t.Fatalf("build request: %v", err)
-	}
+	req := httptest.NewRequest(http.MethodPost, "/api/chat", strings.NewReader(body))
 	if withToken {
 		req.Header.Set("Authorization", "Bearer "+signToken(t))
 	}
@@ -106,7 +101,7 @@ func postChat(t *testing.T, srv *httptest.Server, body string, withToken, withKe
 	}
 
 	rec := httptest.NewRecorder()
-	srv.Handler.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, req)
 
 	return rec
 }
@@ -123,10 +118,9 @@ func decodeBody(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 }
 
 func TestChatRequiresJWT(t *testing.T) {
-	srv := newChatServer(&providerMock{reply: "hi"})
-	defer srv.Close()
+	h := newChatHandler(&providerMock{reply: "hi"})
 
-	rec := postChat(t, srv, `{"message":"hello"}`, false, true)
+	rec := postChat(t, h, `{"message":"hello"}`, false, true)
 
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401; body=%s", rec.Code, rec.Body.String())
@@ -137,10 +131,9 @@ func TestChatRequiresJWT(t *testing.T) {
 }
 
 func TestChatRequiresBYOKKey(t *testing.T) {
-	srv := newChatServer(&providerMock{reply: "hi"})
-	defer srv.Close()
+	h := newChatHandler(&providerMock{reply: "hi"})
 
-	rec := postChat(t, srv, `{"message":"hello"}`, true, false)
+	rec := postChat(t, h, `{"message":"hello"}`, true, false)
 
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401; body=%s", rec.Code, rec.Body.String())
@@ -152,13 +145,12 @@ func TestChatRequiresBYOKKey(t *testing.T) {
 
 func TestChatSendsKeyAndContextToProviderExactlyOnce(t *testing.T) {
 	mock := &providerMock{reply: "You have 3 new leads today."}
-	srv := newChatServer(mock)
-	defer srv.Close()
+	h := newChatHandler(mock)
 
 	body := `{"message":"Summarize my new leads","history":[` +
 		`{"role":"assistant","content":"Hello! Ask me about your leads."},` +
 		`{"role":"user","content":"What changed since Monday?"}]}`
-	rec := postChat(t, srv, body, true, true)
+	rec := postChat(t, h, body, true, true)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
@@ -196,10 +188,9 @@ func TestChatRejectsEmptyMessage(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			mock := &providerMock{reply: "hi"}
-			srv := newChatServer(mock)
-			defer srv.Close()
+			h := newChatHandler(mock)
 
-			rec := postChat(t, srv, body, true, true)
+			rec := postChat(t, h, body, true, true)
 
 			if rec.Code != http.StatusUnprocessableEntity {
 				t.Fatalf("status = %d, want 422; body=%s", rec.Code, rec.Body.String())
@@ -215,11 +206,10 @@ func TestChatRejectsEmptyMessage(t *testing.T) {
 }
 
 func TestChatRejectsOversizedMessage(t *testing.T) {
-	srv := newChatServer(&providerMock{reply: "hi"})
-	defer srv.Close()
+	h := newChatHandler(&providerMock{reply: "hi"})
 
 	oversized := `{"message":"` + strings.Repeat("a", 4001) + `"}`
-	rec := postChat(t, srv, oversized, true, true)
+	rec := postChat(t, h, oversized, true, true)
 
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("status = %d, want 422 for a 4001-rune message; body=%s", rec.Code, rec.Body.String())
@@ -230,10 +220,9 @@ func TestChatRejectsOversizedMessage(t *testing.T) {
 }
 
 func TestChatMapsProviderUnavailableTo502(t *testing.T) {
-	srv := newChatServer(&providerMock{err: llm.ErrProviderUnavailable})
-	defer srv.Close()
+	h := newChatHandler(&providerMock{err: llm.ErrProviderUnavailable})
 
-	rec := postChat(t, srv, `{"message":"hello"}`, true, true)
+	rec := postChat(t, h, `{"message":"hello"}`, true, true)
 
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("status = %d, want 502; body=%s", rec.Code, rec.Body.String())
@@ -245,10 +234,9 @@ func TestChatMapsProviderUnavailableTo502(t *testing.T) {
 
 func TestChatMapsWrappedProviderFailureTo502(t *testing.T) {
 	wrapped := fmt.Errorf("chat completions: %w", llm.ErrProviderUnavailable)
-	srv := newChatServer(&providerMock{err: wrapped})
-	defer srv.Close()
+	h := newChatHandler(&providerMock{err: wrapped})
 
-	rec := postChat(t, srv, `{"message":"hello"}`, true, true)
+	rec := postChat(t, h, `{"message":"hello"}`, true, true)
 
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("status = %d, want 502 for a wrapped failure; body=%s", rec.Code, rec.Body.String())
@@ -262,10 +250,9 @@ func TestChatMapsKeyRejectionTo402AndRedactsKey(t *testing.T) {
 	mock := &providerMock{
 		err: &llm.ProviderError{Kind: llm.ErrKeyRejected, Message: "invalid key " + testKey},
 	}
-	srv := newChatServer(mock)
-	defer srv.Close()
+	h := newChatHandler(mock)
 
-	rec := postChat(t, srv, `{"message":"hello"}`, true, true)
+	rec := postChat(t, h, `{"message":"hello"}`, true, true)
 
 	if rec.Code != http.StatusPaymentRequired {
 		t.Fatalf("status = %d, want 402; body=%s", rec.Code, rec.Body.String())
@@ -294,17 +281,13 @@ func TestChatNeverLogsTheKey(t *testing.T) {
 	failing := &providerMock{
 		err: &llm.ProviderError{Kind: llm.ErrKeyRejected, Message: "invalid key " + testKey},
 	}
-	srv := newChatServer(failing)
-	rec := postChat(t, srv, `{"message":"hello"}`, true, true)
-	srv.Close()
+	rec := postChat(t, newChatHandler(failing), `{"message":"hello"}`, true, true)
 	if rec.Code == http.StatusOK {
 		t.Fatalf("status = 200, want a failure status; body=%s", rec.Body.String())
 	}
 
 	unavailable := &providerMock{err: llm.ErrProviderUnavailable}
-	srv2 := newChatServer(unavailable)
-	rec2 := postChat(t, srv2, `{"message":"hello"}`, true, true)
-	srv2.Close()
+	rec2 := postChat(t, newChatHandler(unavailable), `{"message":"hello"}`, true, true)
 	if rec2.Code == http.StatusOK {
 		t.Fatalf("status = 200, want a failure status; body=%s", rec2.Body.String())
 	}
