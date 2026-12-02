@@ -3,6 +3,8 @@ name: CI/CD
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
 
 concurrency:
   group: deploy-${{ github.ref }}
@@ -15,6 +17,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Smoke validation (config guards + BYOK grep-guard)
+        run: bash scripts/validate-config.sh
 
       - name: Setup Go
         uses: actions/setup-go@v5
