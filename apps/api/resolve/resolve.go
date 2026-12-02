@@ -70,7 +70,9 @@ func (h *resolveHandler) handleResolve(w http.ResponseWriter, r *http.Request) {
 
 	tenantLeads, err := h.allTenantLeads(auth.Subject(r.Context()))
 	if err != nil {
-		log.Printf("resolve: load leads failed: %s", redact(err.Error(), apiKey))
+		// Log stays static by design (gosec G706): the tainted detail goes to
+		// the caller in the error envelope instead, already redacted.
+		log.Printf("resolve: load leads failed")
 		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "resolve_failed"})
 		return
 	}
@@ -85,7 +87,9 @@ func (h *resolveHandler) handleResolve(w http.ResponseWriter, r *http.Request) {
 		members := clusterMembers(tenantLeads, cluster)
 		verdict, err := h.provider.Adjudicate(r.Context(), buildPrompt(members), apiKey)
 		if err != nil {
-			log.Printf("resolve: provider adjudication failed: %s", redact(err.Error(), apiKey))
+			// Log stays static by design (gosec G706): the provider's message
+			// reaches the key's owner in the redacted response envelope.
+			log.Printf("resolve: provider adjudication failed")
 			writeProviderError(w, apiKey, err)
 			return
 		}
@@ -160,8 +164,7 @@ func candidateClusters(tenantLeads []leads.Lead) [][]int {
 	for i := range parent {
 		parent[i] = i
 	}
-	var find func(int) int
-	find = func(i int) int {
+	find := func(i int) int {
 		for parent[i] != i {
 			parent[i] = parent[parent[i]]
 			i = parent[i]

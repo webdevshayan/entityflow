@@ -103,20 +103,20 @@ func (p *HTTPProvider) Adjudicate(ctx context.Context, prompt, apiKey string) (V
 		return Verdict{}, &ProviderError{Kind: ErrProviderUnavailable, Message: "build request payload"}
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint, bytes.NewReader(payload)) // #nosec G704 -- endpoint is operator configuration (RESOLVE_LLM_URL), never user input
 	if err != nil {
 		return Verdict{}, &ProviderError{Kind: ErrProviderUnavailable, Message: "build request"}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 
-	resp, err := p.client.Do(req)
+	resp, err := p.client.Do(req) // #nosec G704 -- same operator-configured endpoint; the user's key rides the Authorization header, not the URL
 	if err != nil {
 		// Transport errors may embed the endpoint URL but never the key:
 		// the key travels only in the Authorization header.
 		return Verdict{}, &ProviderError{Kind: ErrProviderUnavailable, Message: err.Error()}
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxProviderResponse))
 	if err != nil {
