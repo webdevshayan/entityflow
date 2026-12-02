@@ -36,6 +36,8 @@ cd apps/web && npm ci && npm test && npm run dev
 
 `DATABASE_URL` and `JWT_SECRET` are the only server-side secrets. There is no `LLM_API_KEY` and there never will be — see [Security model](#security-model).
 
+CI runs `bash scripts/validate-config.sh` before the quality jobs on every push and pull request: it asserts the `vercel.json` rewrites, the `.env.example` secrets, and the BYOK grep-guard (no `LLM_*` / `OPENAI_*` / `ANTHROPIC_*` variables in any committed env file). `GET /api/health` returns `{"status":"ok"}` and is the liveness probe for uptime checks.
+
 ## Testing philosophy (TDD)
 
 Every feature in the backlog is built **red → green → refactor**. Each issue lists the failing tests to write *first*; a PR must show the RED commit (tests only, CI red) before the GREEN commit (implementation, CI green). Skipped, todo'd, or weakened tests are rejected in review.
