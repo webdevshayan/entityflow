@@ -140,8 +140,7 @@ describe('CsvUpload', () => {
     render(<CsvUpload />);
     drop(csvFile());
 
-    expect(await screen.findByText(/missing required column/i)).toBeTruthy();
-    expect(screen.getByText(/email/i)).toBeTruthy();
+    expect(await screen.findByText(/missing required column\(s\): email/i)).toBeTruthy();
   });
 
   it('network failure renders an error with Retry that re-uploads the same file; a new drop resets the old state', async () => {
