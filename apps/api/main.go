@@ -14,6 +14,7 @@ import (
 
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
+	"github.com/webdevshayan/entityflow/apps/api/resolve"
 )
 
 // NewMux wires every API route in one place so routing stays flat and easy
@@ -30,7 +31,26 @@ func NewMux(store auth.UserStore, leadsStore leads.Store, secret string) http.Ha
 	mux.Handle("/api/leads", leadsAPI)
 	mux.Handle("/api/leads/", leadsAPI)
 
+	// LLM entity resolution: the provider client talks to any
+	// OpenAI-compatible backend (LLM_BASE_URL / LLM_MODEL) with the user's
+	// own BYOK key forwarded per request on X-LLM-API-Key.
+	provider := resolve.NewHTTPProvider(
+		envOrDefault("LLM_BASE_URL", "https://api.openai.com/v1"),
+		envOrDefault("LLM_MODEL", "gpt-4o-mini"),
+		15*time.Second,
+	)
+	mux.Handle("/api/resolve", auth.RequireAuth(secret)(resolve.NewHandler(leadsStore, provider, log.Default())))
+
 	return mux
+}
+
+// envOrDefault reads an env var, falling back when unset or blank.
+func envOrDefault(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+
+	return fallback
 }
 
 // portFromEnv returns the listen port from PORT, falling back to 8080 for
