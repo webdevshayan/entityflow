@@ -1,0 +1,315 @@
+// Package chat_test pins the public behaviour of POST /api/chat (issue #11)
+// before any implementation exists.
+//
+// Contract under test:
+//
+//	POST /api/chat   (behind auth.RequireAuth, like every protected route)
+//	Authorization:   Bearer <tenant JWT from #2>   — 401 invalid_token without it
+//	X-LLM-API-Key:   <user's own LLM key>          — 401 byok_key_required without it
+//	body:            {"message": string, "history": [{"role": "user"|"assistant", "content": string}]}
+//	-> 200 {"reply": string}          provider completed
+//	-> 422 {"error":"invalid_message"} empty or oversized message (> 4000 runes)
+//	-> 502 {"error":"provider_unavailable"}  provider 5xx/timeout/unparsable
+//	-> 402 {"error":"byok_key_rejected", "message": <redacted>}  provider 401/403
+//
+// The provider is an injectable llm.Client (the provider client shared with
+// issue #8, not duplicated): the mock records every call so tests assert the
+// user's key and the exact conversation context reach the provider exactly
+// once, and that the key never appears in logs or error bodies.
+package chat
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/webdevshayan/entityflow/apps/api/auth"
+	"github.com/webdevshayan/entityflow/apps/api/internal/llm"
+)
+
+const (
+	testSecret = "chat-test-secret"
+	testTenant = "tenant-11"
+	// testKey is deliberately conspicuous: every redaction/log assertion
+	// below fails loudly if this exact string leaks anywhere.
+	testKey = "sk-user-byok-DO-NOT-LOG-0123456789abcdef"
+)
+
+// signToken mints a valid HS256 JWT for testTenant the same way the auth
+// middleware expects (verified subject, unexpired).
+func signToken(t *testing.T) string {
+	t.Helper()
+
+	claims := jwt.RegisteredClaims{
+		Subject:   testTenant,
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+	}
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(testSecret))
+	if err != nil {
+		t.Fatalf("sign token: %v", err)
+	}
+
+	return signed
+}
+
+// providerMock is the injectable llm.Client double: it records every call
+// (messages + key) so tests can assert the provider saw the conversation
+// context exactly once.
+type providerMock struct {
+	calls        int
+	lastMessages []llm.Message
+	lastKey      string
+	reply        string
+	err          error
+}
+
+func (m *providerMock) Complete(_ context.Context, messages []llm.Message, apiKey string) (string, error) {
+	m.calls++
+	m.lastMessages = append([]llm.Message(nil), messages...)
+	m.lastKey = apiKey
+	if m.err != nil {
+		return "", m.err
+	}
+
+	return m.reply, nil
+}
+
+// newChatServer builds the full middleware chain exactly as NewMux wires it:
+// RequireAuth -> chat handler. The provider is the mock, never real HTTP.
+func newChatServer(mock *providerMock) *httptest.Server {
+	handler := auth.RequireAuth(testSecret)(NewHandler(mock))
+
+	return httptest.NewServer(handler)
+}
+
+func postChat(t *testing.T, srv *httptest.Server, body string, withToken, withKey bool) *httptest.ResponseRecorder {
+	t.Helper()
+
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/chat", strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	if withToken {
+		req.Header.Set("Authorization", "Bearer "+signToken(t))
+	}
+	if withKey {
+		req.Header.Set("X-LLM-API-Key", testKey)
+	}
+
+	rec := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, req)
+
+	return rec
+}
+
+func decodeBody(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
+	t.Helper()
+
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode response body %q: %v", rec.Body.String(), err)
+	}
+
+	return body
+}
+
+func TestChatRequiresJWT(t *testing.T) {
+	srv := newChatServer(&providerMock{reply: "hi"})
+	defer srv.Close()
+
+	rec := postChat(t, srv, `{"message":"hello"}`, false, true)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401; body=%s", rec.Code, rec.Body.String())
+	}
+	if got := decodeBody(t, rec)["error"]; got != "invalid_token" {
+		t.Fatalf("error = %v, want invalid_token", got)
+	}
+}
+
+func TestChatRequiresBYOKKey(t *testing.T) {
+	srv := newChatServer(&providerMock{reply: "hi"})
+	defer srv.Close()
+
+	rec := postChat(t, srv, `{"message":"hello"}`, true, false)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401; body=%s", rec.Code, rec.Body.String())
+	}
+	if got := decodeBody(t, rec)["error"]; got != "byok_key_required" {
+		t.Fatalf("error = %v, want byok_key_required", got)
+	}
+}
+
+func TestChatSendsKeyAndContextToProviderExactlyOnce(t *testing.T) {
+	mock := &providerMock{reply: "You have 3 new leads today."}
+	srv := newChatServer(mock)
+	defer srv.Close()
+
+	body := `{"message":"Summarize my new leads","history":[` +
+		`{"role":"assistant","content":"Hello! Ask me about your leads."},` +
+		`{"role":"user","content":"What changed since Monday?"}]}`
+	rec := postChat(t, srv, body, true, true)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	if got := decodeBody(t, rec)["reply"]; got != "You have 3 new leads today." {
+		t.Fatalf("reply = %v, want the assistant reply", got)
+	}
+	if mock.calls != 1 {
+		t.Fatalf("provider calls = %d, want exactly 1", mock.calls)
+	}
+	if mock.lastKey != testKey {
+		t.Fatalf("provider key = %q, want the user's key", mock.lastKey)
+	}
+
+	want := []llm.Message{
+		{Role: llm.RoleAssistant, Content: "Hello! Ask me about your leads."},
+		{Role: llm.RoleUser, Content: "What changed since Monday?"},
+		{Role: llm.RoleUser, Content: "Summarize my new leads"},
+	}
+	if len(mock.lastMessages) != len(want) {
+		t.Fatalf("provider messages = %d, want %d: %+v", len(mock.lastMessages), len(want), mock.lastMessages)
+	}
+	for i, m := range want {
+		if mock.lastMessages[i] != m {
+			t.Fatalf("provider messages[%d] = %+v, want %+v", i, mock.lastMessages[i], m)
+		}
+	}
+}
+
+func TestChatRejectsEmptyMessage(t *testing.T) {
+	for name, body := range map[string]string{
+		"empty":    `{"message":""}`,
+		"blank":    `{"message":"   "}`,
+		"no-field": `{}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			mock := &providerMock{reply: "hi"}
+			srv := newChatServer(mock)
+			defer srv.Close()
+
+			rec := postChat(t, srv, body, true, true)
+
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, want 422; body=%s", rec.Code, rec.Body.String())
+			}
+			if got := decodeBody(t, rec)["error"]; got != "invalid_message" {
+				t.Fatalf("error = %v, want invalid_message", got)
+			}
+			if mock.calls != 0 {
+				t.Fatalf("provider calls = %d, want 0", mock.calls)
+			}
+		})
+	}
+}
+
+func TestChatRejectsOversizedMessage(t *testing.T) {
+	srv := newChatServer(&providerMock{reply: "hi"})
+	defer srv.Close()
+
+	oversized := `{"message":"` + strings.Repeat("a", 4001) + `"}`
+	rec := postChat(t, srv, oversized, true, true)
+
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422 for a 4001-rune message; body=%s", rec.Code, rec.Body.String())
+	}
+	if got := decodeBody(t, rec)["error"]; got != "invalid_message" {
+		t.Fatalf("error = %v, want invalid_message", got)
+	}
+}
+
+func TestChatMapsProviderUnavailableTo502(t *testing.T) {
+	srv := newChatServer(&providerMock{err: llm.ErrProviderUnavailable})
+	defer srv.Close()
+
+	rec := postChat(t, srv, `{"message":"hello"}`, true, true)
+
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502; body=%s", rec.Code, rec.Body.String())
+	}
+	if got := decodeBody(t, rec)["error"]; got != "provider_unavailable" {
+		t.Fatalf("error = %v, want provider_unavailable", got)
+	}
+}
+
+func TestChatMapsWrappedProviderFailureTo502(t *testing.T) {
+	wrapped := fmt.Errorf("chat completions: %w", llm.ErrProviderUnavailable)
+	srv := newChatServer(&providerMock{err: wrapped})
+	defer srv.Close()
+
+	rec := postChat(t, srv, `{"message":"hello"}`, true, true)
+
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502 for a wrapped failure; body=%s", rec.Code, rec.Body.String())
+	}
+	if got := decodeBody(t, rec)["error"]; got != "provider_unavailable" {
+		t.Fatalf("error = %v, want provider_unavailable", got)
+	}
+}
+
+func TestChatMapsKeyRejectionTo402AndRedactsKey(t *testing.T) {
+	mock := &providerMock{
+		err: &llm.ProviderError{Kind: llm.ErrKeyRejected, Message: "invalid key " + testKey},
+	}
+	srv := newChatServer(mock)
+	defer srv.Close()
+
+	rec := postChat(t, srv, `{"message":"hello"}`, true, true)
+
+	if rec.Code != http.StatusPaymentRequired {
+		t.Fatalf("status = %d, want 402; body=%s", rec.Code, rec.Body.String())
+	}
+	body := decodeBody(t, rec)
+	if got := body["error"]; got != "byok_key_rejected" {
+		t.Fatalf("error = %v, want byok_key_rejected", got)
+	}
+	if message, ok := body["message"].(string); !ok || !strings.Contains(message, "invalid key") {
+		t.Fatalf("message = %v, want the provider's (redacted) message", body["message"])
+	}
+	if strings.Contains(rec.Body.String(), testKey) {
+		t.Fatalf("response body contains the user's key: %s", rec.Body.String())
+	}
+}
+
+func TestChatNeverLogsTheKey(t *testing.T) {
+	var logBuf strings.Builder
+	log.SetOutput(&logBuf)
+	log.SetFlags(0)
+	defer func() {
+		log.SetOutput(os.Stderr)
+		log.SetFlags(log.LstdFlags)
+	}()
+
+	failing := &providerMock{
+		err: &llm.ProviderError{Kind: llm.ErrKeyRejected, Message: "invalid key " + testKey},
+	}
+	srv := newChatServer(failing)
+	rec := postChat(t, srv, `{"message":"hello"}`, true, true)
+	srv.Close()
+	if rec.Code == http.StatusOK {
+		t.Fatalf("status = 200, want a failure status; body=%s", rec.Body.String())
+	}
+
+	unavailable := &providerMock{err: llm.ErrProviderUnavailable}
+	srv2 := newChatServer(unavailable)
+	rec2 := postChat(t, srv2, `{"message":"hello"}`, true, true)
+	srv2.Close()
+	if rec2.Code == http.StatusOK {
+		t.Fatalf("status = 200, want a failure status; body=%s", rec2.Body.String())
+	}
+
+	if logs := logBuf.String(); strings.Contains(logs, testKey) {
+		t.Fatalf("captured logs contain the user's key: %s", logs)
+	}
+}
