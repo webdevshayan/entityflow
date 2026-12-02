@@ -11,6 +11,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/webdevshayan/entityflow/apps/api/auth"
+	"github.com/webdevshayan/entityflow/apps/api/leads"
 )
 
 const wiringSecret = "wiring-test-secret"
@@ -44,7 +45,7 @@ func TestAuthMiddlewareRoutes(t *testing.T) {
 		t.Fatalf("seed user: %v", err)
 	}
 
-	handler := NewMux(store, wiringSecret)
+	handler := NewMux(store, leads.NewInMemoryStore(), wiringSecret)
 
 	tests := []struct {
 		name   string

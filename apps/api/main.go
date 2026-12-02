@@ -13,25 +13,24 @@ import (
 	"time"
 
 	"github.com/webdevshayan/entityflow/apps/api/auth"
-	"github.com/webdevshayan/entityflow/apps/api/internal/httputil"
+	"github.com/webdevshayan/entityflow/apps/api/leads"
 )
 
 // NewMux wires every API route in one place so routing stays flat and easy
 // to audit. Public: /api/health and /api/auth/*; every other /api route is
 // wrapped in auth.RequireAuth — new protected routes must follow the pattern.
-func NewMux(store auth.UserStore, secret string) http.Handler {
+func NewMux(store auth.UserStore, leadsStore leads.Store, secret string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", HealthHandler)
 	mux.Handle("/api/auth/", auth.NewAuthHandler(store, secret))
-	mux.Handle("GET /api/leads", auth.RequireAuth(secret)(http.HandlerFunc(listLeads)))
+
+	// One composed handler for both the exact path (create/list) and the
+	// {id} subtree (get/patch/delete); the leads mux routes by method.
+	leadsAPI := auth.RequireAuth(secret)(leads.NewLeadsHandler(leadsStore))
+	mux.Handle("/api/leads", leadsAPI)
+	mux.Handle("/api/leads/", leadsAPI)
 
 	return mux
-}
-
-// listLeads is an authenticated placeholder — issue #4 replaces it with the
-// real leads CRUD.
-func listLeads(w http.ResponseWriter, _ *http.Request) {
-	httputil.WriteJSON(w, http.StatusOK, map[string]any{"leads": []any{}})
 }
 
 // portFromEnv returns the listen port from PORT, falling back to 8080 for
@@ -67,7 +66,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + strconv.Itoa(port),
-		Handler:           NewMux(auth.NewInMemoryUserStore(), serverSecret()),
+		Handler:           NewMux(auth.NewInMemoryUserStore(), leads.NewInMemoryStore(), serverSecret()),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
