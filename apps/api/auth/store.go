@@ -1,10 +1,10 @@
 package auth
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"sync"
+
+	"github.com/webdevshayan/entityflow/apps/api/internal/ids"
 )
 
 // User is the persisted identity record. PasswordHash is bcrypt only —
@@ -46,7 +46,7 @@ func (s *InMemoryUserStore) CreateUser(email, passwordHash string) (User, error)
 		return User{}, ErrEmailTaken
 	}
 
-	user := User{ID: newID(), Email: email, PasswordHash: passwordHash}
+	user := User{ID: ids.New(), Email: email, PasswordHash: passwordHash}
 	s.byEmail[email] = user
 
 	return user, nil
@@ -60,14 +60,4 @@ func (s *InMemoryUserStore) UserByEmail(email string) (User, bool) {
 	user, found := s.byEmail[email]
 
 	return user, found
-}
-
-// newID returns a random 128-bit hex id (no UUID dependency needed).
-func newID() string {
-	buf := make([]byte, 16)
-	if _, err := rand.Read(buf); err != nil {
-		panic(err) // crypto/rand failure is unrecoverable for identity
-	}
-
-	return hex.EncodeToString(buf)
 }
