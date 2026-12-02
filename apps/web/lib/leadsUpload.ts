@@ -12,7 +12,7 @@
  * are turned into human text so the UI renders the real reason, never a
  * generic failure. Browser-only (client component effects/handlers).
  */
-import { JWT_STORAGE_KEY } from '@/lib/leads';
+import { tenantAuthHeaders } from '@/lib/leads';
 
 export interface SkippedRow {
   row: number;
@@ -57,16 +57,14 @@ export function messageFor(status: number, body: ErrorBody | null): string {
 }
 
 export async function uploadLeadsCsv(file: File): Promise<UploadReport> {
-  const headers: Record<string, string> = {};
-  const jwt = sessionStorage.getItem(JWT_STORAGE_KEY);
-  if (jwt) {
-    headers['Authorization'] = `Bearer ${jwt}`;
-  }
-
   const body = new FormData();
   body.append('file', file);
 
-  const res = await fetch('/api/leads/upload', { method: 'POST', headers, body });
+  const res = await fetch('/api/leads/upload', {
+    method: 'POST',
+    headers: tenantAuthHeaders(),
+    body,
+  });
 
   let payload: unknown = null;
   try {
