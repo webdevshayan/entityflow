@@ -1,0 +1,29 @@
+# Dependencies / builds
+node_modules/
+dist/
+build/
+.next/
+out/
+coverage/
+.turbo/
+
+# Go
+apps/api/bin/
+*.test
+*.out
+*.prof
+
+# Env & secrets — never commit real env files.
+# BYOK: LLM keys live in browser sessionStorage, never in files or env vars.
+.env
+.env.*
+!.env.example
+
+# Vercel
+.vercel
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.log
