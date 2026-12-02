@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -8,8 +9,20 @@ import (
 	"github.com/webdevshayan/entityflow/apps/api/internal/httputil"
 )
 
+// ctxKey is the unexported context key holding the verified JWT subject.
+type ctxKey struct{}
+
+// Subject returns the JWT subject (the user id, used as the tenant id) that
+// RequireAuth verified and stored in the request context.
+func Subject(ctx context.Context) string {
+	subject, _ := ctx.Value(ctxKey{}).(string)
+
+	return subject
+}
+
 // RequireAuth wraps a handler so it only serves requests carrying a valid,
-// unexpired Bearer JWT signed with secret (HS256).
+// unexpired Bearer JWT signed with secret (HS256). The verified subject is
+// stored in the context for downstream handlers via auth.Subject.
 func RequireAuth(secret string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -18,12 +31,14 @@ func RequireAuth(secret string) func(http.Handler) http.Handler {
 				unauthorized(w)
 				return
 			}
-			if !validToken(token, secret) {
+			subject, ok := verifiedSubject(token, secret)
+			if !ok {
 				unauthorized(w)
 				return
 			}
 
-			next.ServeHTTP(w, r)
+			ctx := context.WithValue(r.Context(), ctxKey{}, subject)
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }
@@ -42,12 +57,25 @@ func bearerToken(r *http.Request) (string, bool) {
 	return token, token != ""
 }
 
-// validToken parses and verifies an HS256 token against the secret.
-func validToken(token, secret string) bool {
+// verifiedSubject parses and verifies an HS256 token against the secret and
+// returns its subject claim.
+func verifiedSubject(token, secret string) (string, bool) {
 	parsed, err := jwt.Parse(token, func(*jwt.Token) (any, error) { return []byte(secret), nil },
 		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
+	if err != nil || !parsed.Valid {
+		return "", false
+	}
 
-	return err == nil && parsed.Valid
+	claims, ok := parsed.Claims.(jwt.MapClaims)
+	if !ok {
+		return "", false
+	}
+	subject, err := claims.GetSubject()
+	if err != nil || subject == "" {
+		return "", false
+	}
+
+	return subject, true
 }
 
 func unauthorized(w http.ResponseWriter) {
