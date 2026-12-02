@@ -1,7 +1,8 @@
+// Package auth implements registration, login, and the JWT middleware that
+// guards every non-public /api route.
 package auth
 
 import (
-	"encoding/json"
 	"net/http"
 )
 
@@ -21,11 +22,4 @@ func NewAuthHandler(store UserStore, secret string) http.Handler {
 	mux.HandleFunc("POST /api/auth/login", h.handleLogin)
 
 	return mux
-}
-
-// writeJSON is the package's response envelope.
-func writeJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
 }

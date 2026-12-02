@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/mail"
 
+	"github.com/webdevshayan/entityflow/apps/api/internal/httputil"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -43,25 +44,25 @@ func decodeCredentials(w http.ResponseWriter, r *http.Request) (credentials, err
 func (h *authHandler) handleRegister(w http.ResponseWriter, r *http.Request) {
 	creds, err := decodeCredentials(w, r)
 	if err != nil {
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "invalid_request"})
+		httputil.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "invalid_request"})
 		return
 	}
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(creds.Password), 10)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
+		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 		return
 	}
 
 	user, err := h.store.CreateUser(creds.Email, string(hash))
 	if errors.Is(err, ErrEmailTaken) {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "email_taken"})
+		httputil.WriteJSON(w, http.StatusConflict, map[string]string{"error": "email_taken"})
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
+		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, map[string]string{"id": user.ID, "email": user.Email})
+	httputil.WriteJSON(w, http.StatusCreated, map[string]string{"id": user.ID, "email": user.Email})
 }
