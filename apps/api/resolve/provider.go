@@ -112,6 +112,9 @@ func (p *HTTPProvider) Adjudicate(ctx context.Context, apiKey string, left, righ
 		return Verdict{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 
+	// #nosec G704 -- baseURL is operator configuration (LLM_BASE_URL env via
+	// NewHTTPProvider), never request input; the user's BYOK key travels only
+	// in the Authorization header, never in the URL.
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/chat/completions", bytes.NewReader(payload))
 	if err != nil {
 		return Verdict{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
@@ -119,6 +122,7 @@ func (p *HTTPProvider) Adjudicate(ctx context.Context, apiKey string, left, righ
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 
+	// #nosec G704 -- request target built exclusively from operator config.
 	resp, err := p.client.Do(req)
 	if err != nil {
 		return Verdict{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
@@ -196,5 +200,5 @@ func parseVerdict(content string) (Verdict, error) {
 		v.Confidence = 1
 	}
 
-	return Verdict{Duplicate: v.Duplicate, Confidence: v.Confidence}, nil
+	return Verdict(v), nil
 }

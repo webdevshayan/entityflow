@@ -70,7 +70,7 @@ func mockLLM(t *testing.T, respond func(w http.ResponseWriter, call capturedCall
 
 func mockReply(content string) func(w http.ResponseWriter, _ capturedCall) {
 	return func(w http.ResponseWriter, _ capturedCall) {
-		fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, content)
+		_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, content)
 	}
 }
 
@@ -276,7 +276,7 @@ func TestResolveProviderUnavailable(t *testing.T) {
 	t.Run("provider 500 with key-echoing body", func(t *testing.T) {
 		srv, _ := mockLLM(t, func(w http.ResponseWriter, _ capturedCall) {
 			w.WriteHeader(http.StatusInternalServerError)
-			fmt.Fprintf(w, `{"error":{"message":"upstream exploded for key %s"}}`, userKey)
+			_, _ = fmt.Fprintf(w, `{"error":{"message":"upstream exploded for key %s"}}`, userKey)
 		})
 		handler, store, logBuf := mounted(t, providerFor(t, srv))
 		a := seedLead(t, store, "tenant-a", "Acme Corp")
@@ -324,7 +324,7 @@ func TestResolveProviderUnavailable(t *testing.T) {
 func TestResolveKeyRejectedMapsAndRedacts(t *testing.T) {
 	srv, _ := mockLLM(t, func(w http.ResponseWriter, _ capturedCall) {
 		w.WriteHeader(http.StatusUnauthorized)
-		fmt.Fprintf(w, `{"error":{"message":"Invalid API key %s provided"}}`, userKey)
+		_, _ = fmt.Fprintf(w, `{"error":{"message":"Invalid API key %s provided"}}`, userKey)
 	})
 	handler, store, logBuf := mounted(t, providerFor(t, srv))
 	token := signToken(t, "tenant-a")
