@@ -22,7 +22,7 @@ async function openSettings() {
 }
 
 function typeAndSave(key: string) {
-  const input = screen.getByLabelText(/llm api key/i) as HTMLInputElement;
+  const input = screen.getByLabelText('LLM API key') as HTMLInputElement;
   fireEvent.change(input, { target: { value: key } });
   fireEvent.click(screen.getByRole('button', { name: /save key/i }));
 }
@@ -44,7 +44,7 @@ describe('BYOK settings (issue #9)', () => {
     render(<Home />);
     const dialog = await openSettings();
 
-    const input = screen.getByLabelText(/llm api key/i) as HTMLInputElement;
+    const input = screen.getByLabelText('LLM API key') as HTMLInputElement;
     expect(dialog.contains(input)).toBe(true);
     expect(input.getAttribute('type')).toBe('password');
   });
@@ -125,7 +125,7 @@ describe('BYOK settings (issue #9)', () => {
     cleanup();
     render(<Home />);
     await openSettings();
-    const input = screen.getByLabelText(/llm api key/i) as HTMLInputElement;
+    const input = screen.getByLabelText('LLM API key') as HTMLInputElement;
     expect(input.getAttribute('type')).toBe('password');
     expect(screen.queryByText(/key saved/i)).toBeNull();
   });
