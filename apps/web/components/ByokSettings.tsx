@@ -13,6 +13,11 @@ import { clearLlmKey, hasLlmKey, saveLlmKey } from '../lib/byok';
 // value must never appear in the DOM.
 const MASKED_KEY = '••••••••••••';
 
+// The DoD requires copy that states plainly where the key lives and when it
+// is deleted — kept in one place so the promise and the behavior stay glued.
+const STORAGE_POLICY_COPY =
+  "Your key is stored only in this browser tab's sessionStorage — never on our servers — and is attached to AI requests as the X-LLM-API-Key header. Remove key deletes it immediately; closing this tab also erases it.";
+
 export default function ByokSettings() {
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -22,6 +27,20 @@ export default function ByokSettings() {
     // sessionStorage survives reloads within the tab; reflect it on mount.
     setSaved(hasLlmKey());
   }, []);
+
+  const handleSave = () => {
+    if (draft.trim() === '') {
+      return;
+    }
+    saveLlmKey(draft.trim());
+    setDraft('');
+    setSaved(true);
+  };
+
+  const handleRemove = () => {
+    clearLlmKey();
+    setSaved(false);
+  };
 
   if (!open) {
     return (
@@ -53,33 +72,14 @@ export default function ByokSettings() {
           />
         </p>
       )}
-      <p>
-        Your key is stored only in this browser tab&apos;s sessionStorage — never on our servers — and is
-        attached to AI requests as the X-LLM-API-Key header. Remove key deletes it immediately; closing
-        this tab also erases it.
-      </p>
+      <p>{STORAGE_POLICY_COPY}</p>
       <p>
         {saved ? (
-          <button
-            type="button"
-            onClick={() => {
-              clearLlmKey();
-              setSaved(false);
-            }}
-          >
+          <button type="button" onClick={handleRemove}>
             Remove key
           </button>
         ) : (
-          <button
-            type="button"
-            onClick={() => {
-              if (draft.trim() !== '') {
-                saveLlmKey(draft.trim());
-                setDraft('');
-                setSaved(true);
-              }
-            }}
-          >
+          <button type="button" onClick={handleSave}>
             Save key
           </button>
         )}{' '}
