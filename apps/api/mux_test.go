@@ -45,7 +45,7 @@ func TestAuthMiddlewareRoutes(t *testing.T) {
 		t.Fatalf("seed user: %v", err)
 	}
 
-	handler := NewMux(store, leads.NewInMemoryStore(), wiringSecret)
+	handler := NewMux(store, leads.NewInMemoryStore(), nil, wiringSecret)
 
 	tests := []struct {
 		name   string
@@ -71,6 +71,10 @@ func TestAuthMiddlewareRoutes(t *testing.T) {
 		},
 		{
 			name: "protected route rejects missing token", method: http.MethodGet, target: "/api/leads",
+			want: http.StatusUnauthorized,
+		},
+		{
+			name: "resolve is protected", method: http.MethodPost, target: "/api/resolve",
 			want: http.StatusUnauthorized,
 		},
 		{

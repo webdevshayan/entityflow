@@ -14,12 +14,15 @@ import (
 
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
+	"github.com/webdevshayan/entityflow/apps/api/resolve"
 )
 
 // NewMux wires every API route in one place so routing stays flat and easy
 // to audit. Public: /api/health and /api/auth/*; every other /api route is
 // wrapped in auth.RequireAuth — new protected routes must follow the pattern.
-func NewMux(store auth.UserStore, leadsStore leads.Store, secret string) http.Handler {
+// A nil resolveProvider falls back to the environment-configured default so
+// tests can wire the mux without a reachable LLM gateway.
+func NewMux(store auth.UserStore, leadsStore leads.Store, resolveProvider resolve.Provider, secret string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", HealthHandler)
 	mux.Handle("/api/auth/", auth.NewAuthHandler(store, secret))
@@ -29,6 +32,14 @@ func NewMux(store auth.UserStore, leadsStore leads.Store, secret string) http.Ha
 	leadsAPI := auth.RequireAuth(secret)(leads.NewLeadsHandler(leadsStore))
 	mux.Handle("/api/leads", leadsAPI)
 	mux.Handle("/api/leads/", leadsAPI)
+
+	// Entity resolution (#8): the user's LLM key rides the X-LLM-API-Key
+	// header per request and is redacted from every log and error body.
+	if resolveProvider == nil {
+		resolveProvider = resolveProviderFromEnv()
+	}
+	resolveAPI := auth.RequireAuth(secret)(resolve.NewHandler(leadsStore, resolveProvider))
+	mux.Handle("POST /api/resolve", resolveAPI)
 
 	return mux
 }
@@ -61,12 +72,26 @@ func serverSecret() string {
 	return hex.EncodeToString(buf)
 }
 
+// resolveProviderFromEnv builds the production LLM provider for entity
+// resolution. Only the endpoint URL is infrastructure configuration (see
+// .env.example); the user's API key itself never comes from the environment
+// — it rides the X-LLM-API-Key header per request, which is exactly what the
+// BYOK grep-guard in scripts/validate-config.sh protects.
+func resolveProviderFromEnv() resolve.Provider {
+	endpoint := os.Getenv("RESOLVE_LLM_URL")
+	if endpoint == "" {
+		endpoint = resolve.DefaultLLMURL
+	}
+
+	return resolve.NewHTTPProvider(endpoint, resolve.ProviderTimeout)
+}
+
 func main() {
 	port := portFromEnv(os.Getenv("PORT"))
 
 	srv := &http.Server{
 		Addr:              ":" + strconv.Itoa(port),
-		Handler:           NewMux(auth.NewInMemoryUserStore(), leads.NewInMemoryStore(), serverSecret()),
+		Handler:           NewMux(auth.NewInMemoryUserStore(), leads.NewInMemoryStore(), resolveProviderFromEnv(), serverSecret()),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
