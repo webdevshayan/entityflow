@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import LoginPage from '../app/login/page';
-import { clearToken, getToken } from '../lib/auth';
+import { clearToken, getToken, setToken } from '../lib/auth';
 
 const pushMock = vi.fn();
 
@@ -129,5 +129,35 @@ describe('login page', () => {
 
     await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/leads'));
     expect(setItemSpy).not.toHaveBeenCalled();
+  });
+
+  it('mirrors the session token into sessionStorage[ef_jwt] for main-side consumers', async () => {
+    fetchMock.mockResolvedValue(jsonBody({ token: 'jwt-token' }, 200));
+    render(<LoginPage />);
+    fillForm('ada@example.com', 'correct horse battery');
+
+    fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+
+    await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/leads'));
+    expect(window.sessionStorage.getItem('ef_jwt')).toBe('jwt-token');
+  });
+
+  it('getToken falls back to the mirrored session token', () => {
+    setToken('jwt-token');
+    expect(getToken()).toBe('jwt-token');
+
+    window.sessionStorage.setItem('ef_jwt', 'mirrored-token');
+    // Simulate a module-state reset (e.g. a hard reload in a fresh test module):
+    // the in-memory token is gone but the tab-scoped mirror survives.
+    setToken('');
+    window.sessionStorage.setItem('ef_jwt', 'mirrored-token');
+    expect(getToken()).toBe('mirrored-token');
+  });
+
+  it('clearToken removes the mirrored session token', () => {
+    setToken('jwt-token');
+    clearToken();
+    expect(window.sessionStorage.getItem('ef_jwt')).toBeNull();
+    expect(getToken()).toBe('');
   });
 });
