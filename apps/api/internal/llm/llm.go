@@ -1,0 +1,220 @@
+// Package llm holds the shared LLM provider client for EntityFlow (issue
+// #11): an OpenAI-compatible chat completions caller that every LLM feature
+// uses, so key handling lives in exactly one place. Issue #8's resolve
+// pipeline is expected to adopt this package post-merge (DoD: "provider
+// client shared with #8, no duplicate key-handling code").
+//
+// BYOK contract: the user's key arrives per request on the X-LLM-API-Key
+// header and travels to the provider as a Bearer token, in memory for the
+// duration of the request only. It is never persisted and never logged; the
+// only infrastructure config is the provider endpoint URL (which contains
+// no secrets), so the BYOK grep-guard stays clean.
+package llm
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+const (
+	// DefaultEndpoint is the OpenAI-compatible chat completions endpoint used
+	// when the feature-specific *_LLM_URL env var is unset.
+	DefaultEndpoint = "https://api.openai.com/v1/chat/completions"
+	// DefaultModel is the chat model requested from the gateway.
+	DefaultModel = "gpt-4o-mini"
+	// DefaultTimeout bounds one upstream call; a hung provider surfaces as
+	// ErrProviderUnavailable instead of pinning the request.
+	DefaultTimeout = 15 * time.Second
+)
+
+// redactedMarker replaces the user's key wherever it might leak.
+const redactedMarker = "[redacted]"
+
+// maxResponseBytes caps how many bytes of a provider reply are read so a
+// hostile upstream cannot balloon memory.
+const maxResponseBytes = 1 << 20
+
+// ErrProviderUnavailable marks transport failures, timeouts, 5xx replies and
+// unparsable replies — handlers map it to 502.
+var ErrProviderUnavailable = errors.New("provider unavailable")
+
+// ErrKeyRejected marks provider 401/403 replies: the user's key was refused.
+// Handlers map it to 402 with a redacted provider message.
+var ErrKeyRejected = errors.New("provider rejected the key")
+
+// Role is an OpenAI-compatible chat message role.
+type Role string
+
+// Roles accepted on the OpenAI-compatible wire.
+const (
+	RoleUser      Role = "user"
+	RoleAssistant Role = "assistant"
+	RoleSystem    Role = "system"
+)
+
+// Message is one turn of the conversation sent to the provider.
+type Message struct {
+	Role    Role   `json:"role"`
+	Content string `json:"content"`
+}
+
+// ProviderError distinguishes how the upstream call failed so handlers can
+// map status codes without string matching. Message may quote text the
+// provider echoed (possibly including the user's key) — callers must pass
+// it through Redact before writing it anywhere a human or a log can see it.
+type ProviderError struct {
+	Kind    error
+	Message string
+}
+
+// Error renders the failure for logs; callers still redact before printing.
+func (e *ProviderError) Error() string { return e.Kind.Error() + ": " + e.Message }
+
+// Unwrap lets errors.Is/As match the sentinel kinds.
+func (e *ProviderError) Unwrap() error { return e.Kind }
+
+// Client is the injectable LLM boundary. Implementations must treat apiKey
+// as an in-memory secret: never log it, never persist it, never echo it in
+// errors unredacted.
+type Client interface {
+	Complete(ctx context.Context, messages []Message, apiKey string) (string, error)
+}
+
+// Redact replaces every occurrence of secret in message with [redacted]. An
+// empty secret is a no-op so callers never need a special case.
+func Redact(message, secret string) string {
+	if secret == "" {
+		return message
+	}
+
+	return strings.ReplaceAll(message, secret, redactedMarker)
+}
+
+// HTTPClient is the production Client: an OpenAI-compatible chat completions
+// endpoint authenticated with the caller's own key.
+type HTTPClient struct {
+	endpoint string
+	client   *http.Client
+}
+
+// NewHTTPClient returns a client bound to endpoint with a per-call timeout.
+// Tests inject a local httptest server URL here, which keeps real outbound
+// HTTP out of the suite entirely.
+func NewHTTPClient(endpoint string, timeout time.Duration) *HTTPClient {
+	return &HTTPClient{endpoint: endpoint, client: &http.Client{Timeout: timeout}}
+}
+
+// Complete sends the conversation to the chat endpoint as the user (Bearer
+// apiKey) and returns the assistant reply content. Transport errors,
+// timeouts, 5xx replies and unparsable replies map to ErrProviderUnavailable;
+// provider 401/403 map to ErrKeyRejected with the provider's message (callers
+// redact before printing).
+func (c *HTTPClient) Complete(ctx context.Context, messages []Message, apiKey string) (string, error) {
+	payload, err := json.Marshal(map[string]any{
+		"model":    DefaultModel,
+		"messages": messages,
+	})
+	if err != nil {
+		return "", &ProviderError{Kind: ErrProviderUnavailable, Message: "build request payload"}
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return "", &ProviderError{Kind: ErrProviderUnavailable, Message: "build request"}
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		// Transport errors may embed the endpoint URL but never the key: the
+		// key travels only in the Authorization header. Redact anyway —
+		// defense in depth beats optimism.
+		return "", &ProviderError{Kind: ErrProviderUnavailable, Message: Redact(err.Error(), apiKey)}
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	if err != nil {
+		return "", &ProviderError{Kind: ErrProviderUnavailable, Message: "read response body"}
+	}
+
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		return "", &ProviderError{Kind: ErrKeyRejected, Message: Redact(providerMessage(body), apiKey)}
+	case resp.StatusCode >= 300:
+		return "", &ProviderError{
+			Kind:    ErrProviderUnavailable,
+			Message: fmt.Sprintf("provider status %d", resp.StatusCode),
+		}
+	}
+
+	content, err := replyContent(body)
+	if err != nil {
+		return "", &ProviderError{Kind: ErrProviderUnavailable, Message: "unexpected provider response shape"}
+	}
+
+	return content, nil
+}
+
+// replyContent extracts the assistant message content from a chat
+// completions reply.
+func replyContent(body []byte) (string, error) {
+	var parsed struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return "", err
+	}
+	if len(parsed.Choices) == 0 {
+		return "", errors.New("reply has no choices")
+	}
+
+	return parsed.Choices[0].Message.Content, nil
+}
+
+// providerMessage digs a human-readable message out of a provider error body
+// (OpenAI nests it under error.message; simpler gateways use a top-level
+// message or error string) and falls back to a truncated raw body.
+func providerMessage(body []byte) string {
+	var probe struct {
+		Error   json.RawMessage `json:"error"`
+		Message string          `json:"message"`
+	}
+	if err := json.Unmarshal(body, &probe); err == nil {
+		if probe.Message != "" {
+			return probe.Message
+		}
+		if len(probe.Error) > 0 {
+			var errMsg string
+			if json.Unmarshal(probe.Error, &errMsg) == nil && errMsg != "" {
+				return errMsg
+			}
+
+			var errObj struct {
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(probe.Error, &errObj) == nil && errObj.Message != "" {
+				return errObj.Message
+			}
+		}
+	}
+
+	const maxLen = 200
+	if len(body) > maxLen {
+		return string(body[:maxLen])
+	}
+
+	return string(body)
+}
