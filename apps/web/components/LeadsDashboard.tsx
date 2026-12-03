@@ -121,7 +121,7 @@ function LeadsTable({
                 <td>{lead.company}</td>
                 <td>{lead.email}</td>
                 <td>
-                  <span className={styles.badge}>{lead.status}</span>
+                  <span className={styles.badge}>{lead.status ?? '—'}</span>
                 </td>
               </tr>
             ))}

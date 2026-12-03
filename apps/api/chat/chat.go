@@ -33,6 +33,13 @@ const (
 	// maxBodyBytes caps the whole request payload (message + history) so a
 	// hostile client cannot balloon memory before validation.
 	maxBodyBytes = 1 << 20
+	// MaxHistoryTurns bounds the conversation context; the documented
+	// contract sends a handful of turns, not a dump. Anything larger is 422.
+	MaxHistoryTurns = 50
+	// maxHistoryTurnRunes caps one history turn — the same budget as a user
+	// message — so a single turn cannot smuggle an oversized payload past
+	// the body cap's blind spot.
+	maxHistoryTurnRunes = MaxMessageRunes
 )
 
 // Handler serves POST /api/chat behind auth.RequireAuth.
@@ -45,9 +52,11 @@ func NewHandler(provider llm.Client) *Handler {
 	return &Handler{provider: provider}
 }
 
-// historyTurn is one prior exchange sent for conversational context. Roles
-// are passed through as given; #13's hardening pass may restrict them to
-// user/assistant — pass-through keeps this handler minimal for now.
+// historyTurn is one prior exchange sent for conversational context. Only
+// the two conversational roles are accepted (the handler-level allow-list
+// matches the documented contract in chat_test.go): foreign roles such as
+// "system" would let a client inject provider-level instructions, and
+// unknown roles just come back as provider 400s mapped to 502 noise.
 type historyTurn struct {
 	Role    llm.Role `json:"role"`
 	Content string   `json:"content"`
@@ -59,12 +68,15 @@ type chatRequest struct {
 }
 
 // errInvalidMessage is the single envelope for every rejected payload:
-// malformed JSON, an empty/blank message, or one over MaxMessageRunes.
+// malformed JSON, an empty/blank or oversized message, or a history that is
+// too long, carries a foreign role, or contains an oversized turn.
 var errInvalidMessage = errors.New("invalid_message")
 
 // parseChatRequest decodes the chat payload (capped at maxBodyBytes) and
 // validates it, returning the trimmed user message plus the conversation
-// history. Anything malformed or oversized maps to 422 invalid_message.
+// history. Anything malformed or oversized maps to 422 invalid_message —
+// including history with foreign roles, too many turns, or an oversized
+// turn.
 func parseChatRequest(r *http.Request) (string, []llm.Message, error) {
 	var req chatRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&req); err != nil {
@@ -75,9 +87,19 @@ func parseChatRequest(r *http.Request) (string, []llm.Message, error) {
 	if message == "" || len([]rune(message)) > MaxMessageRunes {
 		return "", nil, errInvalidMessage
 	}
+	if len(req.History) > MaxHistoryTurns {
+		return "", nil, errInvalidMessage
+	}
 
 	messages := make([]llm.Message, 0, len(req.History)+1)
 	for _, turn := range req.History {
+		if turn.Role != llm.RoleUser && turn.Role != llm.RoleAssistant {
+			return "", nil, errInvalidMessage
+		}
+		if len([]rune(turn.Content)) > maxHistoryTurnRunes {
+			return "", nil, errInvalidMessage
+		}
+
 		messages = append(messages, llm.Message{Role: turn.Role, Content: turn.Content})
 	}
 
