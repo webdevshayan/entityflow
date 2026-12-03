@@ -4,24 +4,24 @@
 package leads
 
 import (
-	"errors"
-	"sync"
-	"time"
+        "errors"
+        "sync"
+        "time"
 
-	"github.com/webdevshayan/entityflow/apps/api/internal/ids"
+        "github.com/webdevshayan/entityflow/apps/api/internal/ids"
 )
 
 // Lead is the CRM record every later feature reads and writes. JSON uses
 // snake_case for the API envelope.
 type Lead struct {
-	ID        string    `json:"id"`
-	TenantID  string    `json:"tenant_id"`
-	Name      string    `json:"name"`
-	Company   string    `json:"company"`
-	Email     string    `json:"email"`
-	Notes     string    `json:"notes"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+        ID        string    `json:"id"`
+        TenantID  string    `json:"tenant_id"`
+        Name      string    `json:"name"`
+        Company   string    `json:"company"`
+        Email     string    `json:"email"`
+        Notes     string    `json:"notes"`
+        CreatedAt time.Time `json:"created_at"`
+        UpdatedAt time.Time `json:"updated_at"`
 }
 
 // ErrNotFound is returned when no lead matches the id for the given tenant.
@@ -29,16 +29,24 @@ type Lead struct {
 // non-enumerable.
 var ErrNotFound = errors.New("lead not found")
 
+// ErrTenantFull is returned when a tenant hits maxLeadsPerTenant. The handler
+// maps it to a 409 so the client can stop or clean up (security flaw #24).
+var ErrTenantFull = errors.New("tenant lead limit reached")
+
+// maxLeadsPerTenant bounds the in-memory footprint of any single tenant so
+// one account cannot exhaust the shared process (security flaw #24).
+const maxLeadsPerTenant = 1000
+
 // Store persists leads. Every method scopes by tenantID through the one
 // lookup path its implementation shares. The Postgres implementation
 // (parameterized `WHERE tenant_id = $1` only) lands with the persistence
 // work; tests and the current deployment use the in-memory one.
 type Store interface {
-	Create(lead Lead) (Lead, error)
-	List(tenantID string, page, limit int) (items []Lead, total int, err error)
-	Get(tenantID, id string) (Lead, error)
-	Update(tenantID, id string, changes Lead) (Lead, error)
-	Delete(tenantID, id string) error
+        Create(lead Lead) (Lead, error)
+        List(tenantID string, page, limit int) (items []Lead, total int, err error)
+        Get(tenantID, id string) (Lead, error)
+        Update(tenantID, id string, changes Lead) (Lead, error)
+        Delete(tenantID, id string) error
 }
 
 // InMemoryStore is a process-local store guarded by a mutex, keyed by tenant
@@ -46,125 +54,141 @@ type Store interface {
 // Per-tenant insertion order gives a deterministic newest-first listing.
 // Data is lost on restart — acceptable until the Postgres store lands.
 type InMemoryStore struct {
-	mu       sync.Mutex
-	byTenant map[string][]Lead
+        mu       sync.Mutex
+        byTenant map[string][]Lead
 }
 
 // NewInMemoryStore returns an empty, ready-to-use store.
 func NewInMemoryStore() *InMemoryStore {
-	return &InMemoryStore{byTenant: map[string][]Lead{}}
+        return &InMemoryStore{byTenant: map[string][]Lead{}}
 }
 
-// Create stores a new lead with a fresh id and timestamps.
+// Create stores a new lead with a fresh id and timestamps. The per-tenant
+// quota keeps the process memory bounded (#24).
 func (s *InMemoryStore) Create(lead Lead) (Lead, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+        s.mu.Lock()
+        defer s.mu.Unlock()
 
-	now := time.Now().UTC()
-	lead.ID = ids.New()
-	lead.CreatedAt = now
-	lead.UpdatedAt = now
-	s.byTenant[lead.TenantID] = append(s.byTenant[lead.TenantID], lead)
+        if len(s.byTenant[lead.TenantID]) >= maxLeadsPerTenant {
+                return Lead{}, ErrTenantFull
+        }
 
-	return lead, nil
+        now := time.Now().UTC()
+        lead.ID = ids.New()
+        lead.CreatedAt = now
+        lead.UpdatedAt = now
+        s.byTenant[lead.TenantID] = append(s.byTenant[lead.TenantID], lead)
+
+        return lead, nil
 }
 
 // List returns one page of the tenant's leads, newest first, plus the total
-// count across all pages.
+// count across all pages. Only the requested page is materialized — walking
+// the whole collection per request would be O(total) memory (#24).
 func (s *InMemoryStore) List(tenantID string, page, limit int) ([]Lead, int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+        s.mu.Lock()
+        defer s.mu.Unlock()
 
-	tenantLeads := s.byTenant[tenantID]
-	total := len(tenantLeads)
+        tenantLeads := s.byTenant[tenantID]
+        total := len(tenantLeads)
 
-	newestFirst := make([]Lead, 0, total)
-	for i := total - 1; i >= 0; i-- {
-		newestFirst = append(newestFirst, tenantLeads[i])
-	}
+        // Defensive clamps: handlers clamp too, but the store must never slice
+        // out of bounds no matter who calls it.
+        if page < 1 {
+                page = 1
+        }
+        if limit < 1 {
+                limit = 1
+        }
 
-	lo := (page - 1) * limit
-	if lo > total {
-		lo = total
-	}
-	hi := lo + limit
-	if hi > total {
-		hi = total
-	}
+        lo := (page - 1) * limit
+        if lo > total {
+                lo = total
+        }
+        hi := lo + limit
+        if hi > total {
+                hi = total
+        }
 
-	return newestFirst[lo:hi], total, nil
+        // Newest first: source indices run from total-1-lo down to total-hi.
+        items := make([]Lead, 0, hi-lo)
+        for i := total - 1 - lo; i >= total-hi; i-- {
+                items = append(items, tenantLeads[i])
+        }
+
+        return items, total, nil
 }
 
 // Get returns the tenant's lead with the given id, or ErrNotFound.
 func (s *InMemoryStore) Get(tenantID, id string) (Lead, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+        s.mu.Lock()
+        defer s.mu.Unlock()
 
-	return findLead(s.byTenant[tenantID], id)
+        return findLead(s.byTenant[tenantID], id)
 }
 
 // Update merges the non-empty fields of changes into the tenant's lead with
 // the given id, or returns ErrNotFound.
 func (s *InMemoryStore) Update(tenantID, id string, changes Lead) (Lead, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+        s.mu.Lock()
+        defer s.mu.Unlock()
 
-	items := s.byTenant[tenantID]
-	for i := range items {
-		if items[i].ID != id {
-			continue
-		}
-		applyChanges(&items[i], changes)
-		items[i].UpdatedAt = time.Now().UTC()
+        items := s.byTenant[tenantID]
+        for i := range items {
+                if items[i].ID != id {
+                        continue
+                }
+                applyChanges(&items[i], changes)
+                items[i].UpdatedAt = time.Now().UTC()
 
-		return items[i], nil
-	}
+                return items[i], nil
+        }
 
-	return Lead{}, ErrNotFound
+        return Lead{}, ErrNotFound
 }
 
 // Delete removes the tenant's lead with the given id, or returns ErrNotFound.
 func (s *InMemoryStore) Delete(tenantID, id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+        s.mu.Lock()
+        defer s.mu.Unlock()
 
-	items := s.byTenant[tenantID]
-	for i := range items {
-		if items[i].ID == id {
-			s.byTenant[tenantID] = append(items[:i], items[i+1:]...)
+        items := s.byTenant[tenantID]
+        for i := range items {
+                if items[i].ID == id {
+                        s.byTenant[tenantID] = append(items[:i], items[i+1:]...)
 
-			return nil
-		}
-	}
+                        return nil
+                }
+        }
 
-	return ErrNotFound
+        return ErrNotFound
 }
 
 // findLead is the shared repository helper every single-row query goes
 // through, so a tenant-scoped lookup can never forget the id match.
 func findLead(items []Lead, id string) (Lead, error) {
-	for _, lead := range items {
-		if lead.ID == id {
-			return lead, nil
-		}
-	}
+        for _, lead := range items {
+                if lead.ID == id {
+                        return lead, nil
+                }
+        }
 
-	return Lead{}, ErrNotFound
+        return Lead{}, ErrNotFound
 }
 
 // applyChanges merges only the fields the caller set (non-empty strings);
 // unmentioned fields stay untouched.
 func applyChanges(lead *Lead, changes Lead) {
-	if changes.Name != "" {
-		lead.Name = changes.Name
-	}
-	if changes.Company != "" {
-		lead.Company = changes.Company
-	}
-	if changes.Email != "" {
-		lead.Email = changes.Email
-	}
-	if changes.Notes != "" {
-		lead.Notes = changes.Notes
-	}
+        if changes.Name != "" {
+                lead.Name = changes.Name
+        }
+        if changes.Company != "" {
+                lead.Company = changes.Company
+        }
+        if changes.Email != "" {
+                lead.Email = changes.Email
+        }
+        if changes.Notes != "" {
+                lead.Notes = changes.Notes
+        }
 }

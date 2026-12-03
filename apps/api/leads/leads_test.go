@@ -368,3 +368,78 @@ func TestLeadsCreateValidation(t *testing.T) {
 		})
 	}
 }
+
+// TestLeadsCreateRejectsOversizedBody: a request body over the 1MB cap is
+// rejected with 422 before it can balloon memory (security flaw #24).
+func TestLeadsCreateRejectsOversizedBody(t *testing.T) {
+	handler, _ := mounted(t)
+	token := signToken(t, "tenant-a")
+
+	huge := strings.Repeat("x", 2<<20) // 2MB of notes — over the 1MB body cap
+	body := `{"name":"Acme Corp","notes":"` + huge + `"}`
+	rec := doJSON(t, handler, http.MethodPost, "/api/leads", token, body)
+
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("oversized body status = %d, want 422", rec.Code)
+	}
+}
+
+// TestLeadsCreateRejectsOverlongFields: each stored string is bounded so one
+// lead has a deterministic memory footprint (security flaw #24).
+func TestLeadsCreateRejectsOverlongFields(t *testing.T) {
+	handler, _ := mounted(t)
+	token := signToken(t, "tenant-a")
+
+	tests := []struct {
+		name string
+		body string
+	}{
+		{name: "overlong name", body: `{"name":"` + strings.Repeat("n", 201) + `"}`},
+		{name: "overlong company", body: `{"name":"Acme","company":"` + strings.Repeat("c", 201) + `"}`},
+		{name: "overlong email", body: `{"name":"Acme","email":"` + strings.Repeat("e", 321) + `"}`},
+		{name: "overlong notes", body: `{"name":"Acme","notes":"` + strings.Repeat("n", 10001) + `"}`},
+		{name: "boundary notes accepted is separate", body: `{"name":"Acme","notes":"` + strings.Repeat("n", 10000) + `"}`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := doJSON(t, handler, http.MethodPost, "/api/leads", token, tt.body)
+			overlong := tt.name != "boundary notes accepted is separate"
+			want := http.StatusUnprocessableEntity
+			if !overlong {
+				want = http.StatusCreated
+			}
+			if rec.Code != want {
+				t.Errorf("status = %d, want %d", rec.Code, want)
+			}
+		})
+	}
+}
+
+// TestLeadsCreateEnforcesTenantLimit: the 1001st lead of one tenant is a 409
+// and other tenants are unaffected (security flaw #24).
+func TestLeadsCreateEnforcesTenantLimit(t *testing.T) {
+	handler, _ := mounted(t)
+	tokenA := signToken(t, "tenant-a")
+	tokenB := signToken(t, "tenant-b")
+
+	for i := 0; i < 1000; i++ {
+		rec := doJSON(t, handler, http.MethodPost, "/api/leads", tokenA, `{"name":"filler"}`)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("lead %d create status = %d, want 201", i+1, rec.Code)
+		}
+	}
+
+	recFull := doJSON(t, handler, http.MethodPost, "/api/leads", tokenA, `{"name":"one too many"}`)
+	if recFull.Code != http.StatusConflict {
+		t.Errorf("over-quota create status = %d, want 409", recFull.Code)
+	}
+	if !strings.Contains(recFull.Body.String(), "tenant_limit_reached") {
+		t.Errorf("over-quota body = %q, want tenant_limit_reached", recFull.Body.String())
+	}
+
+	recOther := doJSON(t, handler, http.MethodPost, "/api/leads", tokenB, `{"name":"still fine"}`)
+	if recOther.Code != http.StatusCreated {
+		t.Errorf("other tenant create status = %d, want 201 — one tenant must not block others", recOther.Code)
+	}
+}
