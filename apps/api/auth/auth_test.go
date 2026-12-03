@@ -1,249 +1,252 @@
 package auth
 
 import (
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"testing"
-	"time"
+        "encoding/json"
+        "net/http"
+        "net/http/httptest"
+        "strings"
+        "testing"
+        "time"
 
-	"github.com/golang-jwt/jwt/v5"
-	"golang.org/x/crypto/bcrypt"
+        "github.com/golang-jwt/jwt/v5"
+        "golang.org/x/crypto/bcrypt"
 )
 
 const testSecret = "test-signing-secret"
 
 func postJSON(t *testing.T, handler http.Handler, target, body string) *httptest.ResponseRecorder {
-	t.Helper()
+        t.Helper()
 
-	req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
+        req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
+        rec := httptest.NewRecorder()
+        handler.ServeHTTP(rec, req)
 
-	return rec
+        return rec
 }
 
 func seedUser(t *testing.T, store UserStore, email, password string) User {
-	t.Helper()
+        t.Helper()
 
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), 10)
-	if err != nil {
-		t.Fatalf("hash password: %v", err)
-	}
+        hash, err := bcrypt.GenerateFromPassword([]byte(password), 10)
+        if err != nil {
+                t.Fatalf("hash password: %v", err)
+        }
 
-	user, err := store.CreateUser(email, string(hash))
-	if err != nil {
-		t.Fatalf("seed user: %v", err)
-	}
+        user, err := store.CreateUser(email, string(hash))
+        if err != nil {
+                t.Fatalf("seed user: %v", err)
+        }
 
-	return user
+        return user
 }
 
 func signToken(t *testing.T, secret, subject string, expiresIn time.Duration) string {
-	t.Helper()
+        t.Helper()
 
-	claims := jwt.RegisteredClaims{
-		Subject:   subject,
-		ExpiresAt: jwt.NewNumericDate(time.Now().Add(expiresIn)),
-	}
-	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(secret))
-	if err != nil {
-		t.Fatalf("sign token: %v", err)
-	}
+        claims := jwt.RegisteredClaims{
+                Subject:   subject,
+                ExpiresAt: jwt.NewNumericDate(time.Now().Add(expiresIn)),
+        }
+        signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(secret))
+        if err != nil {
+                t.Fatalf("sign token: %v", err)
+        }
 
-	return signed
+        return signed
 }
 
-// TestAuthRegisterReturnsIDAndEmail: 201, id + email only — no plaintext and
-// no hash fields in the response body.
-func TestAuthRegisterReturnsIDAndEmail(t *testing.T) {
-	handler := NewAuthHandler(NewInMemoryUserStore(), testSecret)
+// TestAuthRegisterGenericSuccess: 201 with exactly {"status":"created"} —
+// no id, no email echo, no plaintext and no hash fields. Keeping the success
+// response minimal lets the duplicate-email path below answer identically
+// (security flaw #19).
+func TestAuthRegisterGenericSuccess(t *testing.T) {
+        handler := NewAuthHandler(NewInMemoryUserStore(), testSecret)
 
-	rec := postJSON(t, handler, "/api/auth/register", `{"email":"ada@example.com","password":"correct horse battery"}`)
+        rec := postJSON(t, handler, "/api/auth/register", `{"email":"ada@example.com","password":"correct horse battery"}`)
 
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("status = %d, want 201", rec.Code)
-	}
-	var body map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("response is not a JSON object: %v", err)
-	}
-	if body["id"] == "" {
-		t.Error("response is missing a user id")
-	}
-	if body["email"] != "ada@example.com" {
-		t.Errorf("email = %q, want ada@example.com", body["email"])
-	}
-	if len(body) != 2 {
-		t.Errorf("response has %d fields, want exactly id and email (no password/hash leak)", len(body))
-	}
-	if strings.Contains(rec.Body.String(), "correct horse battery") {
-		t.Error("response leaks the plaintext password")
-	}
+        if rec.Code != http.StatusCreated {
+                t.Fatalf("status = %d, want 201", rec.Code)
+        }
+        if got, want := strings.TrimSpace(rec.Body.String()), `{"status":"created"}`; got != want {
+                t.Errorf("body = %q, want %q", got, want)
+        }
+        if strings.Contains(rec.Body.String(), "correct horse battery") {
+                t.Error("response leaks the plaintext password")
+        }
 }
 
 // TestAuthRegisterStoresBcryptHash: the stored value is not the plaintext and
 // verifies as a bcrypt hash of it.
 func TestAuthRegisterStoresBcryptHash(t *testing.T) {
-	store := NewInMemoryUserStore()
-	handler := NewAuthHandler(store, testSecret)
+        store := NewInMemoryUserStore()
+        handler := NewAuthHandler(store, testSecret)
 
-	rec := postJSON(t, handler, "/api/auth/register", `{"email":"ada@example.com","password":"correct horse battery"}`)
+        rec := postJSON(t, handler, "/api/auth/register", `{"email":"ada@example.com","password":"correct horse battery"}`)
 
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("status = %d, want 201", rec.Code)
-	}
-	user, found := store.UserByEmail("ada@example.com")
-	if !found {
-		t.Fatal("user was not stored")
-	}
-	if user.PasswordHash == "" {
-		t.Fatal("no password hash stored")
-	}
-	if user.PasswordHash == "correct horse battery" {
-		t.Fatal("plaintext password was stored")
-	}
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte("correct horse battery")); err != nil {
-		t.Errorf("stored value is not a bcrypt hash of the password: %v", err)
-	}
+        if rec.Code != http.StatusCreated {
+                t.Fatalf("status = %d, want 201", rec.Code)
+        }
+        user, found := store.UserByEmail("ada@example.com")
+        if !found {
+                t.Fatal("user was not stored")
+        }
+        if user.PasswordHash == "" {
+                t.Fatal("no password hash stored")
+        }
+        if user.PasswordHash == "correct horse battery" {
+                t.Fatal("plaintext password was stored")
+        }
+        if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte("correct horse battery")); err != nil {
+                t.Errorf("stored value is not a bcrypt hash of the password: %v", err)
+        }
 }
 
 // TestAuthRegisterDuplicateEmail: a second registration with the same email
-// is rejected with 409.
+// is INDISTINGUISHABLE from the first — same 201, same body — so an attacker
+// cannot enumerate registered addresses (security flaw #19).
 func TestAuthRegisterDuplicateEmail(t *testing.T) {
-	store := NewInMemoryUserStore()
-	seedUser(t, store, "ada@example.com", "correct horse battery")
-	handler := NewAuthHandler(store, testSecret)
+        store := NewInMemoryUserStore()
+        seedUser(t, store, "ada@example.com", "correct horse battery")
+        handler := NewAuthHandler(store, testSecret)
 
-	rec := postJSON(t, handler, "/api/auth/register", `{"email":"ada@example.com","password":"another good password"}`)
+        recFresh := postJSON(t, handler, "/api/auth/register", `{"email":"grace@example.com","password":"another good password"}`)
+        recDup := postJSON(t, handler, "/api/auth/register", `{"email":"ada@example.com","password":"another good password"}`)
 
-	if rec.Code != http.StatusConflict {
-		t.Errorf("status = %d, want 409", rec.Code)
-	}
+        if recFresh.Code != http.StatusCreated {
+                t.Fatalf("fresh registration status = %d, want 201", recFresh.Code)
+        }
+        if recDup.Code != recFresh.Code {
+                t.Errorf("duplicate registration status = %d, want %d — enumeration leak", recDup.Code, recFresh.Code)
+        }
+        if got := strings.TrimSpace(recDup.Body.String()); got != strings.TrimSpace(recFresh.Body.String()) {
+                t.Errorf("duplicate body = %q, want identical %q — enumeration leak", got, strings.TrimSpace(recFresh.Body.String()))
+        }
+        if strings.Contains(recDup.Body.String(), "email_taken") {
+                t.Error("duplicate registration reveals email_taken — enumeration leak")
+        }
 }
 
 // TestAuthRegisterInvalidRequests: malformed or missing bodies, invalid
 // emails, and weak passwords are all 422.
 func TestAuthRegisterInvalidRequests(t *testing.T) {
-	tests := []struct {
-		name string
-		body string
-	}{
-		{name: "malformed json", body: `{"email":`},
-		{name: "missing email", body: `{"password":"correct horse battery"}`},
-		{name: "missing password", body: `{"email":"ada@example.com"}`},
-		{name: "invalid email", body: `{"email":"not-an-email","password":"correct horse battery"}`},
-		{name: "short password", body: `{"email":"ada@example.com","password":"123"}`},
-	}
+        tests := []struct {
+                name string
+                body string
+        }{
+                {name: "malformed json", body: `{"email":`},
+                {name: "missing email", body: `{"password":"correct horse battery"}`},
+                {name: "missing password", body: `{"email":"ada@example.com"}`},
+                {name: "invalid email", body: `{"email":"not-an-email","password":"correct horse battery"}`},
+                {name: "short password", body: `{"email":"ada@example.com","password":"123"}`},
+        }
 
-	handler := NewAuthHandler(NewInMemoryUserStore(), testSecret)
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			rec := postJSON(t, handler, "/api/auth/register", tt.body)
-			if rec.Code != http.StatusUnprocessableEntity {
-				t.Errorf("status = %d, want 422", rec.Code)
-			}
-		})
-	}
+        handler := NewAuthHandler(NewInMemoryUserStore(), testSecret)
+        for _, tt := range tests {
+                t.Run(tt.name, func(t *testing.T) {
+                        rec := postJSON(t, handler, "/api/auth/register", tt.body)
+                        if rec.Code != http.StatusUnprocessableEntity {
+                                t.Errorf("status = %d, want 422", rec.Code)
+                        }
+                })
+        }
 }
 
 // TestAuthLoginReturnsVerifiableJWT: 200 + an HS256 token that verifies with
 // the secret, whose sub is the user id and whose exp is set and in the future.
 func TestAuthLoginReturnsVerifiableJWT(t *testing.T) {
-	store := NewInMemoryUserStore()
-	user := seedUser(t, store, "ada@example.com", "correct horse battery")
-	handler := NewAuthHandler(store, testSecret)
+        store := NewInMemoryUserStore()
+        user := seedUser(t, store, "ada@example.com", "correct horse battery")
+        handler := NewAuthHandler(store, testSecret)
 
-	rec := postJSON(t, handler, "/api/auth/login", `{"email":"ada@example.com","password":"correct horse battery"}`)
+        rec := postJSON(t, handler, "/api/auth/login", `{"email":"ada@example.com","password":"correct horse battery"}`)
 
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	var body map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("response is not a JSON object: %v", err)
-	}
-	if body["token"] == "" {
-		t.Fatal("response is missing the token")
-	}
+        if rec.Code != http.StatusOK {
+                t.Fatalf("status = %d, want 200", rec.Code)
+        }
+        var body map[string]string
+        if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+                t.Fatalf("response is not a JSON object: %v", err)
+        }
+        if body["token"] == "" {
+                t.Fatal("response is missing the token")
+        }
 
-	parsed, err := jwt.Parse(body["token"], func(*jwt.Token) (any, error) { return []byte(testSecret), nil },
-		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
-	if err != nil || !parsed.Valid {
-		t.Fatalf("token does not verify with JWT_SECRET: %v", err)
-	}
-	claims, ok := parsed.Claims.(jwt.MapClaims)
-	if !ok {
-		t.Fatal("token claims are not MapClaims")
-	}
-	sub, err := claims.GetSubject()
-	if err != nil || sub != user.ID {
-		t.Errorf("token sub = %q, want user id %q", sub, user.ID)
-	}
-	exp, err := claims.GetExpirationTime()
-	if err != nil || exp == nil {
-		t.Fatal("token exp is not set")
-	}
-	if !exp.After(time.Now()) {
-		t.Error("token exp is not in the future")
-	}
+        parsed, err := jwt.Parse(body["token"], func(*jwt.Token) (any, error) { return []byte(testSecret), nil },
+                jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
+        if err != nil || !parsed.Valid {
+                t.Fatalf("token does not verify with JWT_SECRET: %v", err)
+        }
+        claims, ok := parsed.Claims.(jwt.MapClaims)
+        if !ok {
+                t.Fatal("token claims are not MapClaims")
+        }
+        sub, err := claims.GetSubject()
+        if err != nil || sub != user.ID {
+                t.Errorf("token sub = %q, want user id %q", sub, user.ID)
+        }
+        exp, err := claims.GetExpirationTime()
+        if err != nil || exp == nil {
+                t.Fatal("token exp is not set")
+        }
+        if !exp.After(time.Now()) {
+                t.Error("token exp is not in the future")
+        }
 }
 
 // TestAuthLoginGenericErrors: wrong password and unknown email both yield the
 // exact same 401 body — no user enumeration.
 func TestAuthLoginGenericErrors(t *testing.T) {
-	store := NewInMemoryUserStore()
-	seedUser(t, store, "ada@example.com", "correct horse battery")
-	handler := NewAuthHandler(store, testSecret)
+        store := NewInMemoryUserStore()
+        seedUser(t, store, "ada@example.com", "correct horse battery")
+        handler := NewAuthHandler(store, testSecret)
 
-	recWrongPassword := postJSON(t, handler, "/api/auth/login", `{"email":"ada@example.com","password":"not the password"}`)
-	recUnknownEmail := postJSON(t, handler, "/api/auth/login", `{"email":"nobody@example.com","password":"correct horse battery"}`)
+        recWrongPassword := postJSON(t, handler, "/api/auth/login", `{"email":"ada@example.com","password":"not the password"}`)
+        recUnknownEmail := postJSON(t, handler, "/api/auth/login", `{"email":"nobody@example.com","password":"correct horse battery"}`)
 
-	if recWrongPassword.Code != http.StatusUnauthorized {
-		t.Errorf("wrong password status = %d, want 401", recWrongPassword.Code)
-	}
-	if recUnknownEmail.Code != http.StatusUnauthorized {
-		t.Errorf("unknown email status = %d, want 401", recUnknownEmail.Code)
-	}
-	if got, want := strings.TrimSpace(recWrongPassword.Body.String()), `{"error":"invalid_credentials"}`; got != want {
-		t.Errorf("wrong password body = %q, want %q", got, want)
-	}
-	if recWrongPassword.Body.String() != recUnknownEmail.Body.String() {
-		t.Error("unknown email body differs from wrong password body — user enumeration leak")
-	}
+        if recWrongPassword.Code != http.StatusUnauthorized {
+                t.Errorf("wrong password status = %d, want 401", recWrongPassword.Code)
+        }
+        if recUnknownEmail.Code != http.StatusUnauthorized {
+                t.Errorf("unknown email status = %d, want 401", recUnknownEmail.Code)
+        }
+        if got, want := strings.TrimSpace(recWrongPassword.Body.String()), `{"error":"invalid_credentials"}`; got != want {
+                t.Errorf("wrong password body = %q, want %q", got, want)
+        }
+        if recWrongPassword.Body.String() != recUnknownEmail.Body.String() {
+                t.Error("unknown email body differs from wrong password body — user enumeration leak")
+        }
 }
 
 // TestAuthRequireAuth: requests without a valid, unexpired Bearer token
 // signed with the secret never reach the wrapped handler.
 func TestAuthRequireAuth(t *testing.T) {
-	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	protected := RequireAuth(testSecret)(next)
+        next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+        protected := RequireAuth(testSecret)(next)
 
-	tests := []struct {
-		name string
-		auth string
-		want int
-	}{
-		{name: "missing header", auth: "", want: http.StatusUnauthorized},
-		{name: "non-bearer scheme", auth: "Token abc", want: http.StatusUnauthorized},
-		{name: "garbage token", auth: "Bearer garbage", want: http.StatusUnauthorized},
-		{name: "wrong-secret token", auth: "Bearer " + signToken(t, "other-secret", "u1", time.Hour), want: http.StatusUnauthorized},
-		{name: "expired token", auth: "Bearer " + signToken(t, testSecret, "u1", -time.Hour), want: http.StatusUnauthorized},
-		{name: "valid token", auth: "Bearer " + signToken(t, testSecret, "u1", time.Hour), want: http.StatusOK},
-	}
+        tests := []struct {
+                name string
+                auth string
+                want int
+        }{
+                {name: "missing header", auth: "", want: http.StatusUnauthorized},
+                {name: "non-bearer scheme", auth: "Token abc", want: http.StatusUnauthorized},
+                {name: "garbage token", auth: "Bearer garbage", want: http.StatusUnauthorized},
+                {name: "wrong-secret token", auth: "Bearer " + signToken(t, "other-secret", "u1", time.Hour), want: http.StatusUnauthorized},
+                {name: "expired token", auth: "Bearer " + signToken(t, testSecret, "u1", -time.Hour), want: http.StatusUnauthorized},
+                {name: "valid token", auth: "Bearer " + signToken(t, testSecret, "u1", time.Hour), want: http.StatusOK},
+        }
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/leads", nil)
-			if tt.auth != "" {
-				req.Header.Set("Authorization", tt.auth)
-			}
-			rec := httptest.NewRecorder()
-			protected.ServeHTTP(rec, req)
-			if rec.Code != tt.want {
-				t.Errorf("status = %d, want %d", rec.Code, tt.want)
-			}
-		})
-	}
+        for _, tt := range tests {
+                t.Run(tt.name, func(t *testing.T) {
+                        req := httptest.NewRequest(http.MethodGet, "/api/leads", nil)
+                        if tt.auth != "" {
+                                req.Header.Set("Authorization", tt.auth)
+                        }
+                        rec := httptest.NewRecorder()
+                        protected.ServeHTTP(rec, req)
+                        if rec.Code != tt.want {
+                                t.Errorf("status = %d, want %d", rec.Code, tt.want)
+                        }
+                })
+        }
 }
