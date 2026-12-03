@@ -4,18 +4,38 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"log"
 	"net/http"
 	"os"
 	"strconv"
 	"time"
+
+	"github.com/webdevshayan/entityflow/apps/api/auth"
+	"github.com/webdevshayan/entityflow/apps/api/chat"
+	"github.com/webdevshayan/entityflow/apps/api/internal/llm"
+	"github.com/webdevshayan/entityflow/apps/api/leads"
 )
 
 // NewMux wires every API route in one place so routing stays flat and easy
-// to audit. Go 1.22 pattern routing keeps method checks in the route table.
-func NewMux() *http.ServeMux {
+// to audit. Public: /api/health and /api/auth/*; every other /api route is
+// wrapped in auth.RequireAuth — new protected routes must follow the pattern.
+func NewMux(store auth.UserStore, leadsStore leads.Store, chatProvider llm.Client, secret string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", HealthHandler)
+	mux.Handle("/api/auth/", auth.NewAuthHandler(store, secret))
+
+	// Issue #11: BYOK chat — the user's key rides the X-LLM-API-Key header
+	// and reaches the shared llm client in memory only.
+	mux.Handle("/api/chat", auth.RequireAuth(secret)(chat.NewHandler(chatProvider)))
+
+	// One composed handler for both the exact path (create/list) and the
+	// {id} subtree (get/patch/delete); the leads mux routes by method.
+	leadsAPI := auth.RequireAuth(secret)(leads.NewLeadsHandler(leadsStore))
+	mux.Handle("/api/leads", leadsAPI)
+	mux.Handle("/api/leads/", leadsAPI)
+
 	return mux
 }
 
@@ -30,12 +50,40 @@ func portFromEnv(raw string) int {
 	return n
 }
 
+// chatEndpoint returns CHAT_LLM_URL, falling back to the shared OpenAI-
+// compatible default. Only the endpoint URL is infrastructure config — the
+// user's LLM key itself never comes from the environment (BYOK grep-guard).
+func chatEndpoint() string {
+	if endpoint := os.Getenv("CHAT_LLM_URL"); endpoint != "" {
+		return endpoint
+	}
+
+	return llm.DefaultEndpoint
+}
+
+// serverSecret returns JWT_SECRET, or an ephemeral random secret so `go run .`
+// still works in dev (tokens invalidate on restart). The value is never logged.
+func serverSecret() string {
+	if secret := os.Getenv("JWT_SECRET"); secret != "" {
+		return secret
+	}
+
+	log.Println("JWT_SECRET not set — using an ephemeral secret; tokens reset on restart")
+
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		log.Fatal("cannot generate an ephemeral secret")
+	}
+
+	return hex.EncodeToString(buf)
+}
+
 func main() {
 	port := portFromEnv(os.Getenv("PORT"))
 
 	srv := &http.Server{
 		Addr:              ":" + strconv.Itoa(port),
-		Handler:           NewMux(),
+		Handler:           NewMux(auth.NewInMemoryUserStore(), leads.NewInMemoryStore(), llm.NewHTTPClient(chatEndpoint(), llm.DefaultTimeout), serverSecret()),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
