@@ -12,9 +12,22 @@ import (
 // tokenTTL keeps sessions short-lived per the architecture's security model.
 const tokenTTL = 15 * time.Minute
 
+// dummyHash is a fixed bcrypt hash of a throwaway password. Unknown emails
+// are compared against it so an unknown-email login costs the same bcrypt
+// work as a known-email one — response timing cannot reveal which emails are
+// registered (security flaw #18). Generated once at init.
+var dummyHash = func() string {
+	hash, err := bcrypt.GenerateFromPassword([]byte("entityflow-timing-parity-dummy"), 10)
+	if err != nil {
+		panic(err) // bcrypt init failure is unrecoverable for timing parity
+	}
+
+	return string(hash)
+}()
+
 // handleLogin issues a short-lived HS256 JWT on valid credentials. Wrong
 // password and unknown email produce the exact same 401 body — no user
-// enumeration.
+// enumeration — and spend the same bcrypt work — no timing side-channel.
 func (h *authHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	creds, err := decodeCredentials(w, r)
 	if err != nil {
@@ -23,7 +36,14 @@ func (h *authHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	user, found := h.store.UserByEmail(creds.Email)
-	if !found || !passwordMatches(user.PasswordHash, creds.Password) {
+	if !found {
+		// Unknown email: burn the same bcrypt compare a real lookup would do,
+		// then fail with the identical 401 body (#18).
+		_ = passwordMatches(dummyHash, creds.Password)
+		httputil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_credentials"})
+		return
+	}
+	if !passwordMatches(user.PasswordHash, creds.Password) {
 		httputil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_credentials"})
 		return
 	}

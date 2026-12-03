@@ -52,7 +52,8 @@ func NewMux(store auth.UserStore, leadsStore leads.Store, chatProvider llm.Clien
 	)
 	mux.Handle("/api/resolve", auth.RequireAuth(secret)(resolve.NewHandler(leadsStore, provider, log.Default())))
 
-	return mux
+	// Security headers ride on every response (issue #13).
+	return securityHeaders(mux)
 }
 
 // envOrDefault reads an env var, falling back when unset or blank.
