@@ -4,11 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LeadsDashboard } from '@/components/LeadsDashboard';
 
 /**
- * Test-first contract for issue #5 — Web Leads Dashboard.
- * These tests pin the public behaviour of the dashboard and the
- * GET /api/leads envelope before any implementation exists:
- *   GET /api/leads?page=<n>&pageSize=<n>
- *   -> 200 { data: Lead[], page, pageSize, total, totalPages }
+ * Test-first contract for issue #5 — Web Leads Dashboard, pinned to the
+ * wire format the Go API actually serves (apps/api/leads):
+ *   GET /api/leads?page=<n>&limit=<n>
+ *   -> 200 { data: Lead[], meta: { page, limit, total } }
+ * The client derives totalPages = ceil(total / limit); the pagination tests
+ * below exercise that derivation end to end through real-shaped responses.
  * The tenant JWT is read from sessionStorage key `ef_jwt` and sent as
  * `Authorization: Bearer <jwt>` on every leads fetch.
  */
@@ -18,15 +19,13 @@ interface Lead {
   name: string;
   company: string;
   email: string;
-  status: string;
+  status?: string;
 }
 
-interface LeadsEnvelope {
+/** Raw wire envelope the API returns — meta is nested and there is no totalPages. */
+interface LeadsApiEnvelope {
   data: Lead[];
-  page: number;
-  pageSize: number;
-  total: number;
-  totalPages: number;
+  meta: { page: number; limit: number; total: number };
 }
 
 const ada: Lead = {
@@ -45,11 +44,16 @@ const grace: Lead = {
   status: 'qualified',
 };
 
-function envelope(leads: Lead[], page = 1, totalPages = 1, pageSize = 10): LeadsEnvelope {
-  return { data: leads, page, pageSize, total: leads.length * totalPages, totalPages };
+// Builds a raw API-shaped response. The page shows `leads.length` rows and
+// `totalPages` pages exist at the requested limit, so total covers all prior
+// full pages plus this one — consistent with what a real API would answer.
+function apiEnvelope(leads: Lead[], page = 1, totalPages = 1, limit = 10): LeadsApiEnvelope {
+  const total = Math.max(0, (totalPages - 1) * limit) + leads.length;
+
+  return { data: leads, meta: { page, limit, total } };
 }
 
-function okResponse(body: LeadsEnvelope) {
+function okResponse(body: LeadsApiEnvelope) {
   return { ok: true, status: 200, json: async () => body };
 }
 
@@ -69,7 +73,7 @@ describe('LeadsDashboard', () => {
 
   it('renders a leads table with (name, company, email, status) populated from GET /api/leads', async () => {
     sessionStorage.setItem('ef_jwt', 'test-jwt-123');
-    fetchMock.mockResolvedValue(okResponse(envelope([ada, grace])));
+    fetchMock.mockResolvedValue(okResponse(apiEnvelope([ada, grace])));
 
     render(<LeadsDashboard />);
 
@@ -86,9 +90,9 @@ describe('LeadsDashboard', () => {
   });
 
   it('pagination: clicking next requests page=2 and the indicator reflects the change; prev returns to page=1', async () => {
-    fetchMock.mockResolvedValueOnce(okResponse(envelope([ada], 1, 2, 1)));
-    fetchMock.mockResolvedValueOnce(okResponse(envelope([grace], 2, 2, 1)));
-    fetchMock.mockResolvedValueOnce(okResponse(envelope([ada], 1, 2, 1)));
+    fetchMock.mockResolvedValueOnce(okResponse(apiEnvelope([ada], 1, 2, 10)));
+    fetchMock.mockResolvedValueOnce(okResponse(apiEnvelope([grace], 2, 2, 10)));
+    fetchMock.mockResolvedValueOnce(okResponse(apiEnvelope([ada], 1, 2, 10)));
 
     render(<LeadsDashboard />);
     await screen.findByText('Ada Lovelace');
@@ -99,6 +103,7 @@ describe('LeadsDashboard', () => {
     const nextCall = fetchMock.mock.calls.at(-1) as unknown[] | undefined;
     expect(nextCall).toBeDefined();
     expect(String(nextCall?.[0])).toContain('page=2');
+    expect(String(nextCall?.[0])).toContain('limit=10');
     expect(screen.getByText(/page 2 of 2/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /previous page/i }));
@@ -110,7 +115,7 @@ describe('LeadsDashboard', () => {
   });
 
   it('empty state: zero leads renders the empty-state message and an Add leads CTA, not a blank table', async () => {
-    fetchMock.mockResolvedValue(okResponse(envelope([], 1, 0)));
+    fetchMock.mockResolvedValue(okResponse(apiEnvelope([], 1, 0)));
 
     render(<LeadsDashboard />);
 
@@ -137,7 +142,7 @@ describe('LeadsDashboard', () => {
     expect(await screen.findByText(/something went wrong/i)).toBeTruthy();
     expect(screen.getByRole('button', { name: /retry/i })).toBeTruthy();
 
-    fetchMock.mockResolvedValueOnce(okResponse(envelope([ada])));
+    fetchMock.mockResolvedValueOnce(okResponse(apiEnvelope([ada])));
     fireEvent.click(screen.getByRole('button', { name: /retry/i }));
 
     expect(await screen.findByRole('table')).toBeTruthy();
@@ -146,7 +151,7 @@ describe('LeadsDashboard', () => {
 
   it('tenant scoping: the fetch carries the tenant JWT from sessionStorage as a Bearer header', async () => {
     sessionStorage.setItem('ef_jwt', 'test-jwt-123');
-    fetchMock.mockResolvedValue(okResponse(envelope([], 1, 0)));
+    fetchMock.mockResolvedValue(okResponse(apiEnvelope([], 1, 0)));
 
     render(<LeadsDashboard />);
     await screen.findByText(/no leads yet/i);

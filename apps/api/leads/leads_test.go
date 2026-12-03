@@ -314,6 +314,63 @@ func TestLeadsPatchUpdatesFields(t *testing.T) {
 	}
 }
 
+// TestLeadsPatchClearsOptionalFields: the pointer-per-field patch separates
+// "absent" from "empty", so a present empty string clears an optional field,
+// absent fields stay untouched, and a present-but-blank name is 422 (name is
+// required, mirroring create) without touching the stored row.
+func TestLeadsPatchClearsOptionalFields(t *testing.T) {
+	handler, store := mounted(t)
+	token := signToken(t, "tenant-a")
+
+	lead, _ := createLead(t, handler, token,
+		`{"name":"Acme Corp","company":"Acme","email":"billing@acme.com","notes":"q1 renewal"}`)
+	id, _ := lead["id"].(string)
+
+	rec := doJSON(t, handler, http.MethodPatch, "/api/leads/"+id, token, `{"notes":"","email":""}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clearing patch status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	var patched map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &patched); err != nil {
+		t.Fatalf("patched lead is not a JSON object: %v", err)
+	}
+	if patched["notes"] != "" {
+		t.Errorf("notes = %v, want cleared", patched["notes"])
+	}
+	if patched["email"] != "" {
+		t.Errorf("email = %v, want cleared", patched["email"])
+	}
+	if patched["company"] != "Acme" {
+		t.Errorf("company = %v, want untouched Acme (absent field)", patched["company"])
+	}
+	if patched["name"] != "Acme Corp" {
+		t.Errorf("name = %v, want untouched Acme Corp", patched["name"])
+	}
+
+	stored, err := store.Get("tenant-a", id)
+	if err != nil {
+		t.Fatalf("patched lead not stored: %v", err)
+	}
+	if stored.Notes != "" || stored.Email != "" {
+		t.Errorf("stored notes/email = %q/%q, want both cleared", stored.Notes, stored.Email)
+	}
+	if stored.Company != "Acme" || stored.Name != "Acme Corp" {
+		t.Errorf("stored company/name = %q/%q, want untouched", stored.Company, stored.Name)
+	}
+
+	recBlank := doJSON(t, handler, http.MethodPatch, "/api/leads/"+id, token, `{"name":"   ","company":"NewCo"}`)
+	if recBlank.Code != http.StatusUnprocessableEntity {
+		t.Errorf("blank-name patch status = %d, want 422", recBlank.Code)
+	}
+	still, err := store.Get("tenant-a", id)
+	if err != nil {
+		t.Fatalf("lead vanished after rejected patch: %v", err)
+	}
+	if still.Company != "Acme" {
+		t.Errorf("company = %q after rejected patch, want untouched Acme", still.Company)
+	}
+}
+
 // TestLeadsDeleteReturns204Then404: 204 with an empty body, then the id is
 // gone (404) for its own tenant; deleting an unknown id is also 404.
 func TestLeadsDeleteReturns204Then404(t *testing.T) {
@@ -366,5 +423,125 @@ func TestLeadsCreateValidation(t *testing.T) {
 				t.Errorf("status = %d, want 422", rec.Code)
 			}
 		})
+	}
+}
+
+// TestLeadsCreateRejectsOversizedBody: a request body over the 1MB cap is
+// rejected with 422 before it can balloon memory (security flaw #24).
+func TestLeadsCreateRejectsOversizedBody(t *testing.T) {
+	handler, _ := mounted(t)
+	token := signToken(t, "tenant-a")
+
+	huge := strings.Repeat("x", 2<<20) // 2MB of notes — over the 1MB body cap
+	body := `{"name":"Acme Corp","notes":"` + huge + `"}`
+	rec := doJSON(t, handler, http.MethodPost, "/api/leads", token, body)
+
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("oversized body status = %d, want 422", rec.Code)
+	}
+}
+
+// TestLeadsCreateRejectsOverlongFields: each stored string is bounded so one
+// lead has a deterministic memory footprint (security flaw #24).
+func TestLeadsCreateRejectsOverlongFields(t *testing.T) {
+	handler, _ := mounted(t)
+	token := signToken(t, "tenant-a")
+
+	tests := []struct {
+		name string
+		body string
+	}{
+		{name: "overlong name", body: `{"name":"` + strings.Repeat("n", 201) + `"}`},
+		{name: "overlong company", body: `{"name":"Acme","company":"` + strings.Repeat("c", 201) + `"}`},
+		{name: "overlong email", body: `{"name":"Acme","email":"` + strings.Repeat("e", 321) + `"}`},
+		{name: "overlong notes", body: `{"name":"Acme","notes":"` + strings.Repeat("n", 10001) + `"}`},
+		{name: "boundary notes accepted is separate", body: `{"name":"Acme","notes":"` + strings.Repeat("n", 10000) + `"}`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := doJSON(t, handler, http.MethodPost, "/api/leads", token, tt.body)
+			overlong := tt.name != "boundary notes accepted is separate"
+			want := http.StatusUnprocessableEntity
+			if !overlong {
+				want = http.StatusCreated
+			}
+			if rec.Code != want {
+				t.Errorf("status = %d, want %d", rec.Code, want)
+			}
+		})
+	}
+}
+
+// TestLeadsCreateEnforcesTenantLimit: the 1001st lead of one tenant is a 409
+// and other tenants are unaffected (security flaw #24).
+func TestLeadsCreateEnforcesTenantLimit(t *testing.T) {
+	handler, _ := mounted(t)
+	tokenA := signToken(t, "tenant-a")
+	tokenB := signToken(t, "tenant-b")
+
+	for i := 0; i < 1000; i++ {
+		rec := doJSON(t, handler, http.MethodPost, "/api/leads", tokenA, `{"name":"filler"}`)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("lead %d create status = %d, want 201", i+1, rec.Code)
+		}
+	}
+
+	recFull := doJSON(t, handler, http.MethodPost, "/api/leads", tokenA, `{"name":"one too many"}`)
+	if recFull.Code != http.StatusConflict {
+		t.Errorf("over-quota create status = %d, want 409", recFull.Code)
+	}
+	if !strings.Contains(recFull.Body.String(), "tenant_limit_reached") {
+		t.Errorf("over-quota body = %q, want tenant_limit_reached", recFull.Body.String())
+	}
+
+	recOther := doJSON(t, handler, http.MethodPost, "/api/leads", tokenB, `{"name":"still fine"}`)
+	if recOther.Code != http.StatusCreated {
+		t.Errorf("other tenant create status = %d, want 201 — one tenant must not block others", recOther.Code)
+	}
+}
+
+// TestLeadsListHugePageReturnsCleanEmptyPage: a page number large enough to
+// overflow int in the store's (page-1)*limit offset product used to panic the
+// request goroutine (index out of range). It must answer a clean, empty page
+// instead — and the store must hold that clamp defensively for any caller.
+func TestLeadsListHugePageReturnsCleanEmptyPage(t *testing.T) {
+	handler, store := mounted(t)
+	token := signToken(t, "tenant-a")
+
+	createLead(t, handler, token, `{"name":"lead-1"}`)
+
+	rec := doJSON(t, handler, http.MethodGet, "/api/leads?page=500000000000000000", token, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	var page struct {
+		Data []map[string]any `json:"data"`
+		Meta struct {
+			Total int `json:"total"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatalf("list body is not the expected envelope: %v", err)
+	}
+	if len(page.Data) != 0 || page.Meta.Total != 1 {
+		t.Errorf("huge page = data %d leads, total %d; want empty data, total 1", len(page.Data), page.Meta.Total)
+	}
+
+	// Store level: the same huge page, and a huge limit, stay clamped instead
+	// of wrapping the offset negative.
+	items, total, err := store.List("tenant-a", 500000000000000000, 25)
+	if err != nil || len(items) != 0 || total != 1 {
+		t.Errorf("store List huge page = %d items, total %d, err %v; want 0 items, total 1, nil err", len(items), total, err)
+	}
+	items, total, err = store.List("tenant-a", 2, 1<<62)
+	if err != nil || len(items) != 0 || total != 1 {
+		t.Errorf("store List huge limit = %d items, total %d, err %v; want 0 items, total 1, nil err", len(items), total, err)
+	}
+	// The clamps must not disturb ordinary pagination: page 1 still returns
+	// the lead, newest first.
+	items, total, err = store.List("tenant-a", 1, 25)
+	if err != nil || len(items) != 1 || total != 1 || items[0].Name != "lead-1" {
+		t.Errorf("store List page 1 = %d items, total %d, err %v; want lead-1, total 1, nil err", len(items), total, err)
 	}
 }

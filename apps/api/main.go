@@ -36,7 +36,8 @@ func NewMux(store auth.UserStore, leadsStore leads.Store, chatProvider llm.Clien
 	mux.Handle("/api/leads", leadsAPI)
 	mux.Handle("/api/leads/", leadsAPI)
 
-	return mux
+	// Security headers ride on every response (issue #13).
+	return securityHeaders(mux)
 }
 
 // portFromEnv returns the listen port from PORT, falling back to 8080 for
@@ -78,16 +79,33 @@ func serverSecret() string {
 	return hex.EncodeToString(buf)
 }
 
+// Server timeout budget — all of the server's deadlines in one place.
+// Chat requests legitimately spend up to readTimeout streaming a request
+// body plus llm.DefaultTimeout waiting on the provider before the first
+// response byte is written, and http.Server measures WriteTimeout from
+// the end of the header read. A write deadline below that worst case
+// kills perfectly valid chat replies mid-response, turning a
+// slow-but-successful provider call into a dropped connection.
+// WriteTimeout therefore sums the worst case plus slack; IdleTimeout
+// still reaps idle keep-alives and ReadHeaderTimeout still bounds
+// slowloris header dribble.
+const (
+	readHeaderTimeout = 5 * time.Second
+	readTimeout       = 10 * time.Second
+	writeTimeout      = readTimeout + llm.DefaultTimeout + 5*time.Second
+	idleTimeout       = 60 * time.Second
+)
+
 func main() {
 	port := portFromEnv(os.Getenv("PORT"))
 
 	srv := &http.Server{
 		Addr:              ":" + strconv.Itoa(port),
 		Handler:           NewMux(auth.NewInMemoryUserStore(), leads.NewInMemoryStore(), llm.NewHTTPClient(chatEndpoint(), llm.DefaultTimeout), serverSecret()),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      15 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
 	}
 
 	// No port in the log line: PORT is env-derived and gosec's log-injection

@@ -29,6 +29,30 @@ type Lead struct {
 // non-enumerable.
 var ErrNotFound = errors.New("lead not found")
 
+// ErrTenantFull is returned when a tenant hits maxLeadsPerTenant. The handler
+// maps it to a 409 so the client can stop or clean up (security flaw #24).
+var ErrTenantFull = errors.New("tenant lead limit reached")
+
+// maxLeadsPerTenant bounds the in-memory footprint of any single tenant so
+// one account cannot exhaust the shared process (security flaw #24).
+const maxLeadsPerTenant = 1000
+
+// maxListLimit bounds the page size List serves regardless of caller, so
+// the (page-1)*limit offset product stays inside int range after the page
+// clamp below.
+const maxListLimit = 1000
+
+// LeadPatch is the update payload. A nil field means "leave untouched"; a
+// non-nil one — including an empty string — is applied verbatim, so a PATCH
+// can update and also clear optional fields. The pointer-per-field shape is
+// what separates "absent" from "empty" on the wire.
+type LeadPatch struct {
+	Name    *string `json:"name"`
+	Company *string `json:"company"`
+	Email   *string `json:"email"`
+	Notes   *string `json:"notes"`
+}
+
 // Store persists leads. Every method scopes by tenantID through the one
 // lookup path its implementation shares. The Postgres implementation
 // (parameterized `WHERE tenant_id = $1` only) lands with the persistence
@@ -37,7 +61,7 @@ type Store interface {
 	Create(lead Lead) (Lead, error)
 	List(tenantID string, page, limit int) (items []Lead, total int, err error)
 	Get(tenantID, id string) (Lead, error)
-	Update(tenantID, id string, changes Lead) (Lead, error)
+	Update(tenantID, id string, patch LeadPatch) (Lead, error)
 	Delete(tenantID, id string) error
 }
 
@@ -55,10 +79,15 @@ func NewInMemoryStore() *InMemoryStore {
 	return &InMemoryStore{byTenant: map[string][]Lead{}}
 }
 
-// Create stores a new lead with a fresh id and timestamps.
+// Create stores a new lead with a fresh id and timestamps. The per-tenant
+// quota keeps the process memory bounded (#24).
 func (s *InMemoryStore) Create(lead Lead) (Lead, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if len(s.byTenant[lead.TenantID]) >= maxLeadsPerTenant {
+		return Lead{}, ErrTenantFull
+	}
 
 	now := time.Now().UTC()
 	lead.ID = ids.New()
@@ -70,7 +99,8 @@ func (s *InMemoryStore) Create(lead Lead) (Lead, error) {
 }
 
 // List returns one page of the tenant's leads, newest first, plus the total
-// count across all pages.
+// count across all pages. Only the requested page is materialized — walking
+// the whole collection per request would be O(total) memory (#24).
 func (s *InMemoryStore) List(tenantID string, page, limit int) ([]Lead, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -78,9 +108,25 @@ func (s *InMemoryStore) List(tenantID string, page, limit int) ([]Lead, int, err
 	tenantLeads := s.byTenant[tenantID]
 	total := len(tenantLeads)
 
-	newestFirst := make([]Lead, 0, total)
-	for i := total - 1; i >= 0; i-- {
-		newestFirst = append(newestFirst, tenantLeads[i])
+	// Defensive clamps: handlers clamp too, but the store must never slice
+	// out of bounds no matter who calls it. page and limit are attacker-
+	// controlled integers; without caps their product overflows int and
+	// wraps negative, which sent the newest-first loop indexing far past
+	// the slice (a handler panic on GET /api/leads?page=500000000000000000).
+	if limit < 1 {
+		limit = 1
+	}
+	if limit > maxListLimit {
+		limit = maxListLimit
+	}
+	if page < 1 {
+		page = 1
+	}
+	// Any page beyond what total/limit can index is equivalent to "past
+	// the end"; clamping there also keeps the offset product inside int
+	// range no matter how large page and limit arrive.
+	if page > total/limit+2 {
+		page = total/limit + 2
 	}
 
 	lo := (page - 1) * limit
@@ -92,7 +138,13 @@ func (s *InMemoryStore) List(tenantID string, page, limit int) ([]Lead, int, err
 		hi = total
 	}
 
-	return newestFirst[lo:hi], total, nil
+	// Newest first: source indices run from total-1-lo down to total-hi.
+	items := make([]Lead, 0, hi-lo)
+	for i := total - 1 - lo; i >= total-hi; i-- {
+		items = append(items, tenantLeads[i])
+	}
+
+	return items, total, nil
 }
 
 // Get returns the tenant's lead with the given id, or ErrNotFound.
@@ -103,9 +155,11 @@ func (s *InMemoryStore) Get(tenantID, id string) (Lead, error) {
 	return findLead(s.byTenant[tenantID], id)
 }
 
-// Update merges the non-empty fields of changes into the tenant's lead with
-// the given id, or returns ErrNotFound.
-func (s *InMemoryStore) Update(tenantID, id string, changes Lead) (Lead, error) {
+// Update applies exactly the present fields of patch to the tenant's lead
+// with the given id — a present empty string clears that field — or returns
+// ErrNotFound when no row matches (foreign ids are invisible by the same
+// tenant scoping as every other method).
+func (s *InMemoryStore) Update(tenantID, id string, patch LeadPatch) (Lead, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -114,7 +168,18 @@ func (s *InMemoryStore) Update(tenantID, id string, changes Lead) (Lead, error) 
 		if items[i].ID != id {
 			continue
 		}
-		applyChanges(&items[i], changes)
+		if patch.Name != nil {
+			items[i].Name = *patch.Name
+		}
+		if patch.Company != nil {
+			items[i].Company = *patch.Company
+		}
+		if patch.Email != nil {
+			items[i].Email = *patch.Email
+		}
+		if patch.Notes != nil {
+			items[i].Notes = *patch.Notes
+		}
 		items[i].UpdatedAt = time.Now().UTC()
 
 		return items[i], nil
@@ -150,21 +215,4 @@ func findLead(items []Lead, id string) (Lead, error) {
 	}
 
 	return Lead{}, ErrNotFound
-}
-
-// applyChanges merges only the fields the caller set (non-empty strings);
-// unmentioned fields stay untouched.
-func applyChanges(lead *Lead, changes Lead) {
-	if changes.Name != "" {
-		lead.Name = changes.Name
-	}
-	if changes.Company != "" {
-		lead.Company = changes.Company
-	}
-	if changes.Email != "" {
-		lead.Email = changes.Email
-	}
-	if changes.Notes != "" {
-		lead.Notes = changes.Notes
-	}
 }

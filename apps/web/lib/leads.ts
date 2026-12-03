@@ -1,9 +1,14 @@
 /**
  * Leads API client (issue #5).
  *
- * Contract:
- *   GET /api/leads?page=<n>&pageSize=<n>
- *     -> 200 { data: Lead[], page, pageSize, total, totalPages }
+ * Wire contract (as implemented by apps/api/leads — the server is the
+ * authority; the dashboard's pagination was broken until this client
+ * stopped inventing a wider envelope):
+ *   GET /api/leads?page=<n>&limit=<n>
+ *     -> 200 { data: Lead[], meta: { page, limit, total } }
+ *
+ * The client derives totalPages = ceil(total / limit) for the UI; a
+ * zero-total collection still renders one (empty) page, never zero.
  *
  * Tenant scoping travels on the `Authorization: Bearer <jwt>` header. The JWT
  * lives in sessionStorage under `ef_jwt` (see ARCHITECTURE.md section 8 —
@@ -18,9 +23,17 @@ export interface Lead {
   name: string;
   company: string;
   email: string;
-  status: string;
+  /** The API does not ship a status field yet; the column renders a dash when absent. */
+  status?: string;
 }
 
+/** Raw wire envelope returned by GET /api/leads. */
+interface LeadsApiEnvelope {
+  data: Lead[];
+  meta: { page: number; limit: number; total: number };
+}
+
+/** UI envelope consumed by the dashboard; totalPages is derived, not sent. */
 export interface LeadsEnvelope {
   data: Lead[];
   page: number;
@@ -50,7 +63,7 @@ export function tenantAuthHeaders(): Record<string, string> {
 }
 
 export async function fetchLeads(page: number, pageSize = 10): Promise<LeadsEnvelope> {
-  const res = await fetch(`/api/leads?page=${page}&pageSize=${pageSize}`, {
+  const res = await fetch(`/api/leads?page=${page}&limit=${pageSize}`, {
     method: 'GET',
     headers: tenantAuthHeaders(),
   });
@@ -59,5 +72,24 @@ export async function fetchLeads(page: number, pageSize = 10): Promise<LeadsEnve
     throw new LeadsApiError(res.status, `Leads API failed with status ${res.status}`);
   }
 
-  return (await res.json()) as LeadsEnvelope;
+  return toEnvelope((await res.json()) as LeadsApiEnvelope, pageSize);
+}
+
+/**
+ * toEnvelope adapts the raw wire envelope to the UI envelope. The page size
+ * the API echoes (meta.limit) wins when present — it is the clamped,
+ * authoritative value — and totalPages comes from ceil(total / limit).
+ */
+function toEnvelope(raw: LeadsApiEnvelope, pageSize: number): LeadsEnvelope {
+  const limit = raw.meta?.limit ?? pageSize;
+  const total = raw.meta?.total ?? 0;
+  const safeLimit = Math.max(1, limit);
+
+  return {
+    data: raw.data ?? [],
+    page: raw.meta?.page ?? 1,
+    pageSize: safeLimit,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / safeLimit)),
+  };
 }
