@@ -201,7 +201,7 @@ describe('ResolutionView (issue #10)', () => {
 describe('ResolutionView — merge/dismiss failures surface an alert (PR #29 review fix)', () => {
   function failingActionHandler(
     action: 'merge' | 'dismiss',
-    shouldFail: () => boolean
+    shouldFail: () => boolean,
   ): FetchHandler {
     return async (url) => {
       if (url === '/api/resolve/suggestions') {
@@ -277,18 +277,22 @@ describe('ResolutionView — merge/dismiss failures surface an alert (PR #29 rev
     render(<ResolutionView />);
     const group = await screen.findByRole('listitem', { name: /suggestion: globex/i });
     fireEvent.click(within(group).getByRole('button', { name: /merge/i }));
-    await waitFor(() => expect(screen.queryByRole('listitem', { name: /suggestion: globex/i })).toBeNull());
-
-    expect(String(fetchMock.mock.calls.find((c) => String(c[0]).includes('/merge'))?.[0])).toContain(
-      encodeURIComponent(WEIRD_ID)
+    await waitFor(() =>
+      expect(screen.queryByRole('listitem', { name: /suggestion: globex/i })).toBeNull(),
     );
+
+    expect(
+      String(fetchMock.mock.calls.find((c) => String(c[0]).includes('/merge'))?.[0]),
+    ).toContain(encodeURIComponent(WEIRD_ID));
 
     render(<ResolutionView />);
     const group2 = await screen.findByRole('listitem', { name: /suggestion: globex/i });
     fireEvent.click(within(group2).getByRole('button', { name: /dismiss/i }));
-    await waitFor(() => expect(screen.getAllByRole('listitem', { name: /suggestion: globex/i })).toHaveLength(1));
-    expect(String(fetchMock.mock.calls.find((c) => String(c[0]).includes('/dismiss'))?.[0])).toContain(
-      encodeURIComponent(WEIRD_ID)
+    await waitFor(() =>
+      expect(screen.getAllByRole('listitem', { name: /suggestion: globex/i })).toHaveLength(1),
     );
+    expect(
+      String(fetchMock.mock.calls.find((c) => String(c[0]).includes('/dismiss'))?.[0]),
+    ).toContain(encodeURIComponent(WEIRD_ID));
   });
 });

@@ -31,6 +31,10 @@ function badgeAriaLabel(confidence: number): string {
 export default function ResolutionView() {
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [error, setError] = useState('');
+  // Separate from the load error: an action failure must NOT replace the
+  // list — the failed group stays visible so success is never implied
+  // (PR #29 review fix).
+  const [actionError, setActionError] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -55,13 +59,27 @@ export default function ResolutionView() {
     setSuggestions((current) => current.filter((item) => item.id !== id));
   };
 
+  // A failed merge/dismiss keeps the group on screen and surfaces a visible
+  // alert — the void-discarded rejection used to vanish silently.
   const handleMerge = async (id: string) => {
-    await mergeSuggestion(id);
+    try {
+      await mergeSuggestion(id);
+    } catch {
+      setActionError('Merge failed — the group is unchanged. Try again.');
+      return;
+    }
+    setActionError('');
     removeGroup(id);
   };
 
   const handleDismiss = async (id: string) => {
-    await dismissSuggestion(id);
+    try {
+      await dismissSuggestion(id);
+    } catch {
+      setActionError('Dismiss failed — the group is unchanged. Try again.');
+      return;
+    }
+    setActionError('');
     removeGroup(id);
   };
 
@@ -72,6 +90,7 @@ export default function ResolutionView() {
   return (
     <section>
       <h2>Resolution suggestions</h2>
+      {actionError !== '' ? <p role="alert">{actionError}</p> : null}
       <ul>
         {suggestions.map((suggestion) => (
           <li key={suggestion.id} aria-label={`Suggestion: ${suggestion.name}`}>
