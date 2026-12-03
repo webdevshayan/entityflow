@@ -314,6 +314,63 @@ func TestLeadsPatchUpdatesFields(t *testing.T) {
 	}
 }
 
+// TestLeadsPatchClearsOptionalFields: the pointer-per-field patch separates
+// "absent" from "empty", so a present empty string clears an optional field,
+// absent fields stay untouched, and a present-but-blank name is 422 (name is
+// required, mirroring create) without touching the stored row.
+func TestLeadsPatchClearsOptionalFields(t *testing.T) {
+	handler, store := mounted(t)
+	token := signToken(t, "tenant-a")
+
+	lead, _ := createLead(t, handler, token,
+		`{"name":"Acme Corp","company":"Acme","email":"billing@acme.com","notes":"q1 renewal"}`)
+	id, _ := lead["id"].(string)
+
+	rec := doJSON(t, handler, http.MethodPatch, "/api/leads/"+id, token, `{"notes":"","email":""}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clearing patch status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	var patched map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &patched); err != nil {
+		t.Fatalf("patched lead is not a JSON object: %v", err)
+	}
+	if patched["notes"] != "" {
+		t.Errorf("notes = %v, want cleared", patched["notes"])
+	}
+	if patched["email"] != "" {
+		t.Errorf("email = %v, want cleared", patched["email"])
+	}
+	if patched["company"] != "Acme" {
+		t.Errorf("company = %v, want untouched Acme (absent field)", patched["company"])
+	}
+	if patched["name"] != "Acme Corp" {
+		t.Errorf("name = %v, want untouched Acme Corp", patched["name"])
+	}
+
+	stored, err := store.Get("tenant-a", id)
+	if err != nil {
+		t.Fatalf("patched lead not stored: %v", err)
+	}
+	if stored.Notes != "" || stored.Email != "" {
+		t.Errorf("stored notes/email = %q/%q, want both cleared", stored.Notes, stored.Email)
+	}
+	if stored.Company != "Acme" || stored.Name != "Acme Corp" {
+		t.Errorf("stored company/name = %q/%q, want untouched", stored.Company, stored.Name)
+	}
+
+	recBlank := doJSON(t, handler, http.MethodPatch, "/api/leads/"+id, token, `{"name":"   ","company":"NewCo"}`)
+	if recBlank.Code != http.StatusUnprocessableEntity {
+		t.Errorf("blank-name patch status = %d, want 422", recBlank.Code)
+	}
+	still, err := store.Get("tenant-a", id)
+	if err != nil {
+		t.Fatalf("lead vanished after rejected patch: %v", err)
+	}
+	if still.Company != "Acme" {
+		t.Errorf("company = %q after rejected patch, want untouched Acme", still.Company)
+	}
+}
+
 // TestLeadsDeleteReturns204Then404: 204 with an empty body, then the id is
 // gone (404) for its own tenant; deleting an unknown id is also 404.
 func TestLeadsDeleteReturns204Then404(t *testing.T) {

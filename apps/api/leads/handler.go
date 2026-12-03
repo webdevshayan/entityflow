@@ -54,14 +54,6 @@ type leadBody struct {
 	Notes   string `json:"notes"`
 }
 
-// leadPatch is the update payload; pointers separate "absent" from empty.
-type leadPatch struct {
-	Name    *string `json:"name"`
-	Company *string `json:"company"`
-	Email   *string `json:"email"`
-	Notes   *string `json:"notes"`
-}
-
 // handleCreate validates and stores a lead owned by the JWT subject.
 func (h *leadsHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
@@ -119,11 +111,15 @@ func (h *leadsHandler) handleGet(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, lead)
 }
 
-// handleUpdate merges the provided fields; unknown and foreign ids both 404.
+// handleUpdate applies the patch: absent fields stay untouched, present
+// fields are applied verbatim — including empty strings, so the optional
+// fields can be cleared — and a present-but-blank name is a 422, mirroring
+// create's "name is required" rule instead of silently ignoring what the
+// client sent. Unknown and foreign ids both 404.
 func (h *leadsHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 
-	var patch leadPatch
+	var patch LeadPatch
 	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
 		writeValidation(w)
 		return
@@ -133,21 +129,12 @@ func (h *leadsHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	changes := Lead{}
-	if patch.Name != nil && strings.TrimSpace(*patch.Name) != "" {
-		changes.Name = strings.TrimSpace(*patch.Name)
-	}
-	if patch.Company != nil {
-		changes.Company = *patch.Company
-	}
-	if patch.Email != nil {
-		changes.Email = *patch.Email
-	}
-	if patch.Notes != nil {
-		changes.Notes = *patch.Notes
+	if patch.Name != nil && strings.TrimSpace(*patch.Name) == "" {
+		writeValidation(w)
+		return
 	}
 
-	updated, err := h.store.Update(auth.Subject(r.Context()), r.PathValue("id"), changes)
+	updated, err := h.store.Update(auth.Subject(r.Context()), r.PathValue("id"), patch)
 	if err != nil {
 		writeStoreErrorOrNotFound(w, err)
 		return
@@ -260,7 +247,7 @@ func validFieldLengths(name, company, email, notes string) bool {
 }
 
 // validPatchLengths applies the same bounds to present patch fields.
-func validPatchLengths(patch leadPatch) bool {
+func validPatchLengths(patch LeadPatch) bool {
 	if patch.Name != nil && len(*patch.Name) > maxNameLen {
 		return false
 	}

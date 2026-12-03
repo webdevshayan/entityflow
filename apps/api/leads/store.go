@@ -37,6 +37,17 @@ var ErrTenantFull = errors.New("tenant lead limit reached")
 // one account cannot exhaust the shared process (security flaw #24).
 const maxLeadsPerTenant = 1000
 
+// LeadPatch is the update payload. A nil field means "leave untouched"; a
+// non-nil one — including an empty string — is applied verbatim, so a PATCH
+// can update and also clear optional fields. The pointer-per-field shape is
+// what separates "absent" from "empty" on the wire.
+type LeadPatch struct {
+	Name    *string `json:"name"`
+	Company *string `json:"company"`
+	Email   *string `json:"email"`
+	Notes   *string `json:"notes"`
+}
+
 // Store persists leads. Every method scopes by tenantID through the one
 // lookup path its implementation shares. The Postgres implementation
 // (parameterized `WHERE tenant_id = $1` only) lands with the persistence
@@ -45,7 +56,7 @@ type Store interface {
 	Create(lead Lead) (Lead, error)
 	List(tenantID string, page, limit int) (items []Lead, total int, err error)
 	Get(tenantID, id string) (Lead, error)
-	Update(tenantID, id string, changes Lead) (Lead, error)
+	Update(tenantID, id string, patch LeadPatch) (Lead, error)
 	Delete(tenantID, id string) error
 }
 
@@ -127,9 +138,11 @@ func (s *InMemoryStore) Get(tenantID, id string) (Lead, error) {
 	return findLead(s.byTenant[tenantID], id)
 }
 
-// Update merges the non-empty fields of changes into the tenant's lead with
-// the given id, or returns ErrNotFound.
-func (s *InMemoryStore) Update(tenantID, id string, changes Lead) (Lead, error) {
+// Update applies exactly the present fields of patch to the tenant's lead
+// with the given id — a present empty string clears that field — or returns
+// ErrNotFound when no row matches (foreign ids are invisible by the same
+// tenant scoping as every other method).
+func (s *InMemoryStore) Update(tenantID, id string, patch LeadPatch) (Lead, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -138,7 +151,18 @@ func (s *InMemoryStore) Update(tenantID, id string, changes Lead) (Lead, error) 
 		if items[i].ID != id {
 			continue
 		}
-		applyChanges(&items[i], changes)
+		if patch.Name != nil {
+			items[i].Name = *patch.Name
+		}
+		if patch.Company != nil {
+			items[i].Company = *patch.Company
+		}
+		if patch.Email != nil {
+			items[i].Email = *patch.Email
+		}
+		if patch.Notes != nil {
+			items[i].Notes = *patch.Notes
+		}
 		items[i].UpdatedAt = time.Now().UTC()
 
 		return items[i], nil
@@ -174,21 +198,4 @@ func findLead(items []Lead, id string) (Lead, error) {
 	}
 
 	return Lead{}, ErrNotFound
-}
-
-// applyChanges merges only the fields the caller set (non-empty strings);
-// unmentioned fields stay untouched.
-func applyChanges(lead *Lead, changes Lead) {
-	if changes.Name != "" {
-		lead.Name = changes.Name
-	}
-	if changes.Company != "" {
-		lead.Company = changes.Company
-	}
-	if changes.Email != "" {
-		lead.Email = changes.Email
-	}
-	if changes.Notes != "" {
-		lead.Notes = changes.Notes
-	}
 }
