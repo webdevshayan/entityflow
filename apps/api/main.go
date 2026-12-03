@@ -14,6 +14,8 @@ import (
 
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/chat"
+	"github.com/webdevshayan/entityflow/apps/api/internal/httputil"
+	"github.com/webdevshayan/entityflow/apps/api/internal/limiter"
 	"github.com/webdevshayan/entityflow/apps/api/internal/llm"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
 	"github.com/webdevshayan/entityflow/apps/api/leads/upload"
@@ -40,7 +42,7 @@ func NewMux(store auth.UserStore, leadsStore leads.Store, chatProvider llm.Clien
 
 	// CSV bulk import; the exact-with-method pattern outranks the
 	// /api/leads/ subtree above.
-	mux.Handle("/api/leads/upload", auth.RequireAuth(secret)(upload.NewHandler(leadsStore)))
+	mux.Handle("/api/leads/upload", auth.RequireAuth(secret)(rateLimited(uploadLimiterFromEnv(), upload.NewHandler(leadsStore))))
 
 	// LLM entity resolution: the provider client talks to any
 	// OpenAI-compatible backend (LLM_BASE_URL / LLM_MODEL) with the user's
@@ -50,7 +52,7 @@ func NewMux(store auth.UserStore, leadsStore leads.Store, chatProvider llm.Clien
 		envOrDefault("LLM_MODEL", "gpt-4o-mini"),
 		15*time.Second,
 	)
-	mux.Handle("/api/resolve", auth.RequireAuth(secret)(resolve.NewHandler(leadsStore, provider, log.Default())))
+	mux.Handle("/api/resolve", auth.RequireAuth(secret)(rateLimited(resolveLimiterFromEnv(), resolve.NewHandler(leadsStore, provider, log.Default()))))
 
 	// Security headers ride on every response (issue #13).
 	return securityHeaders(mux)
@@ -63,6 +65,74 @@ func envOrDefault(key, fallback string) string {
 	}
 
 	return fallback
+}
+
+// Server timeout budget — all of the server's deadlines in one place.
+// Chat requests legitimately spend up to readTimeout streaming a request
+// body plus llm.DefaultTimeout waiting on the provider before the first
+// response byte is written, and http.Server measures WriteTimeout from
+// the end of the header read. A write deadline below that worst case
+// kills perfectly valid chat replies mid-response, turning a
+// slow-but-successful provider call into a dropped connection.
+// WriteTimeout therefore sums the worst case plus slack; IdleTimeout
+// still reaps idle keep-alives and ReadHeaderTimeout still bounds
+// slowloris header dribble.
+const (
+	readHeaderTimeout = 5 * time.Second
+	readTimeout       = 10 * time.Second
+	writeTimeout      = readTimeout + llm.DefaultTimeout + 5*time.Second
+	idleTimeout       = 60 * time.Second
+)
+
+// rateLimited gates a handler on a per-client fixed-window budget — the
+// same semantics as the login limiter, applied to the expensive routes:
+// CSV upload re-parses large bodies and resolve spends the caller's paid
+// LLM quota per request. Auth wraps outside the limiter, so unauthorized
+// requests never burn budget; over-budget clients get 429 + Retry-After.
+func rateLimited(budget *limiter.Limiter, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		allowed, retryAfter := budget.Allow(auth.ClientKey(r))
+		if !allowed {
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+			httputil.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate_limited"})
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+// uploadLimiterFromEnv reads the upload budget from the environment,
+// falling back to 30 imports per minute per client.
+func uploadLimiterFromEnv() *limiter.Limiter {
+	return limiterFromEnv("UPLOAD_RATE_LIMIT", "UPLOAD_RATE_LIMIT_WINDOW", 30)
+}
+
+// resolveLimiterFromEnv reads the resolve budget from the environment,
+// falling back to 10 resolutions per minute per client — each one fans out
+// to paid LLM calls.
+func resolveLimiterFromEnv() *limiter.Limiter {
+	return limiterFromEnv("RESOLVE_RATE_LIMIT", "RESOLVE_RATE_LIMIT_WINDOW", 10)
+}
+
+// limiterFromEnv builds a fixed-window limiter from threshold/window env
+// vars with a fallback default, mirroring the auth limiter's config style.
+func limiterFromEnv(limitEnv, windowEnv string, fallback int) *limiter.Limiter {
+	limit := fallback
+	if v := os.Getenv(limitEnv); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			limit = n
+		}
+	}
+
+	window := time.Minute
+	if v := os.Getenv(windowEnv); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			window = d
+		}
+	}
+
+	return limiter.New(limit, window)
 }
 
 // portFromEnv returns the listen port from PORT, falling back to 8080 for
@@ -110,10 +180,10 @@ func main() {
 	srv := &http.Server{
 		Addr:              ":" + strconv.Itoa(port),
 		Handler:           NewMux(auth.NewInMemoryUserStore(), leads.NewInMemoryStore(), llm.NewHTTPClient(chatEndpoint(), llm.DefaultTimeout), serverSecret()),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      15 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
 	}
 
 	// No port in the log line: PORT is env-derived and gosec's log-injection
