@@ -3,6 +3,7 @@
 package limiter
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
@@ -55,5 +56,33 @@ func TestWindowResetRestoresBudget(t *testing.T) {
 	now = now.Add(time.Minute + time.Second)
 	if allowed, _ := l.Allow("k"); !allowed {
 		t.Fatal("budget not restored after the window elapsed")
+	}
+}
+
+// TestSweepRemovesStaleKeys: keys whose windows expire are dropped even when
+// they never return, so the limiter's memory stays bounded under client
+// churn (the login limiter is keyed on unauthenticated client addresses).
+func TestSweepRemovesStaleKeys(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	l := NewAt(1, time.Minute, func() time.Time { return now })
+
+	for i := 0; i < 500; i++ {
+		if allowed, _ := l.Allow(fmt.Sprintf("client-%d", i)); !allowed {
+			t.Fatalf("fresh client %d rejected", i)
+		}
+	}
+	if len(l.windows) != 500 {
+		t.Fatalf("windows = %d, want 500 while all are live", len(l.windows))
+	}
+
+	now = now.Add(2 * time.Minute)
+	if allowed, _ := l.Allow("fresh"); !allowed {
+		t.Fatal("fresh client rejected after the sweep horizon")
+	}
+	if len(l.windows) != 1 {
+		t.Fatalf("windows = %d, want 1 — stale keys must be swept", len(l.windows))
+	}
+	if len(l.counts) != 1 {
+		t.Fatalf("counts = %d, want 1 — stale keys must be swept", len(l.counts))
 	}
 }

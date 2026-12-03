@@ -11,6 +11,8 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/webdevshayan/entityflow/apps/api/internal/limiter"
 )
 
 const testSecret = "test-signing-secret"
@@ -266,5 +268,45 @@ func TestUserStoreBounded(t *testing.T) {
 
 	if _, err := store.CreateUser("one-too-many@example.com", "$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdummy"); err != ErrUserStoreFull {
 		t.Errorf("over-cap create err = %v, want ErrUserStoreFull", err)
+	}
+}
+
+// TestLoginLimiterKeysOnForwardedClientIP: the login limiter buckets on the
+// platform-forwarded client IP, not on RemoteAddr — behind Vercel every
+// request shares the proxy's RemoteAddr, so keying on it would rate limit
+// the whole platform as one client (verified against vercel.com/docs/
+// headers/request-headers: the platform overwrites the forwarded headers
+// with the client's public IP, so they are safe to bucket on).
+func TestLoginLimiterKeysOnForwardedClientIP(t *testing.T) {
+	budget := limiter.NewAt(1, time.Minute, nil)
+	handler := NewAuthHandlerWithLimiter(NewInMemoryUserStore(), testSecret, budget)
+
+	login := func(forwarded string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/login",
+			strings.NewReader(`{"email":"ada@example.com","password":"wrong password"}`))
+		if forwarded != "" {
+			req.Header.Set("X-Forwarded-For", forwarded)
+		}
+
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		return rec
+	}
+
+	if rec := login("198.51.100.7"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("first client status = %d, want 401", rec.Code)
+	}
+	// Same RemoteAddr (the httptest default), different forwarded client:
+	// its own budget, not a shared 429.
+	if rec := login("203.0.113.9"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("second client status = %d, want 401 (own budget)", rec.Code)
+	}
+	if rec := login("198.51.100.7, 10.0.0.1"); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("exhausted client status = %d, want 429 (leftmost IP buckets)", rec.Code)
+	}
+	// No forwarded header falls back to RemoteAddr — the local-run path.
+	if rec := login(""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("RemoteAddr fallback status = %d, want 401 (own budget)", rec.Code)
 	}
 }

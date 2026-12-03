@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/webdevshayan/entityflow/apps/api/internal/httputil"
@@ -63,7 +64,7 @@ func loginLimiterFromEnv() *limiter.Limiter {
 // budget; over-budget clients get 429 with a Retry-After hint.
 func rateLimitedLogin(h *authHandler, budget *limiter.Limiter) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		allowed, retryAfter := budget.Allow(r.RemoteAddr)
+		allowed, retryAfter := budget.Allow(clientKey(r))
 		if !allowed {
 			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 			httputil.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate_limited"})
@@ -72,4 +73,32 @@ func rateLimitedLogin(h *authHandler, budget *limiter.Limiter) http.Handler {
 
 		h.handleLogin(w, r)
 	})
+}
+
+// clientKey returns the identity the login limiter buckets on. Behind the
+// Vercel platform RemoteAddr is the shared proxy address, so keying on it
+// would put every client into one 429 bucket — a platform-wide login
+// lockout. Vercel sets X-Forwarded-For (and the equivalent
+// X-Vercel-Forwarded-For) to the client's public IP and overwrites
+// client-supplied values to prevent spoofing (vercel.com/docs/headers/
+// request-headers), so those headers are preferred when present; RemoteAddr
+// remains the fallback for local runs and direct access.
+func clientKey(r *http.Request) string {
+	for _, header := range []string{"X-Vercel-Forwarded-For", "X-Forwarded-For"} {
+		if key := firstIP(r.Header.Get(header)); key != "" {
+			return key
+		}
+	}
+
+	return r.RemoteAddr
+}
+
+// firstIP returns the leftmost address of a comma-separated forwarded-header
+// value, trimmed; an empty result means the caller should fall back.
+func firstIP(v string) string {
+	if i := strings.IndexByte(v, ','); i >= 0 {
+		v = v[:i]
+	}
+
+	return strings.TrimSpace(v)
 }
