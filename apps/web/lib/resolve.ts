@@ -30,14 +30,14 @@ export async function fetchSuggestions(): Promise<Suggestion[]> {
 }
 
 export async function mergeSuggestion(id: string): Promise<void> {
-  await resolveFetch(`/api/resolve/suggestions/${id}/merge`, {
+  await resolveFetch(`/api/resolve/suggestions/${encodeURIComponent(id)}/merge`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...aiHeaders() },
   });
 }
 
 export async function dismissSuggestion(id: string): Promise<void> {
-  await resolveFetch(`/api/resolve/suggestions/${id}/dismiss`, {
+  await resolveFetch(`/api/resolve/suggestions/${encodeURIComponent(id)}/dismiss`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...aiHeaders() },
   });
