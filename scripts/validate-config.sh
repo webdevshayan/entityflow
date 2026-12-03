@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # CI smoke validation — runs in CI before the real quality jobs (issue #1).
 # Guards:
-#   1. vercel.json parses and routes /api/:path* to the backend and /:path* to the frontend.
+#   1. vercel.json parses, defines web/api services, and routes /api/:path* -> api
+#      before /:path* -> web.
 #   2. .env.example documents DATABASE_URL and JWT_SECRET.
 #   3. BYOK: no LLM_*/OPENAI_*/ANTHROPIC_* variable may appear in any committed env file —
 #      LLM keys enter per-request via the X-LLM-API-Key header, never via the environment.
@@ -14,13 +15,24 @@ fail() {
   exit 1
 }
 
-# 1. vercel.json — parse + both rewrites, in order.
+# 1. vercel.json — parse + services + rewrite order & destinations.
 jq -e . vercel.json >/dev/null 2>&1 || fail "vercel.json is not valid JSON"
-jq -e '.rewrites | map(.source) | index("/api/:path*")' vercel.json >/dev/null \
-  || fail "vercel.json is missing the /api/:path* rewrite (backend)"
-jq -e '.rewrites | map(.source) | index("/:path*")' vercel.json >/dev/null \
-  || fail "vercel.json is missing the /:path* rewrite (frontend)"
-echo "OK: vercel.json parses; /api/:path* and /:path* rewrites present"
+jq -e '.services.web.root and .services.api.root' vercel.json >/dev/null \
+  || fail "vercel.json must define services.web and services.api with root paths"
+
+api_idx=$(jq -r '.rewrites | map(.source) | index("/api/:path*") // empty' vercel.json)
+web_idx=$(jq -r '.rewrites | map(.source) | index("/:path*") // empty' vercel.json)
+
+[ -n "$api_idx" ] || fail "vercel.json is missing the /api/:path* rewrite (backend)"
+[ -n "$web_idx" ] || fail "vercel.json is missing the /:path* rewrite (frontend)"
+[ "$api_idx" -lt "$web_idx" ] || fail "vercel.json must evaluate /api/:path* before /:path*"
+
+jq -e '.rewrites[] | select(.source == "/api/:path*") | .destination.service == "api"' vercel.json >/dev/null \
+  || fail "vercel.json /api/:path* rewrite must target service \"api\""
+jq -e '.rewrites[] | select(.source == "/:path*") | .destination.service == "web"' vercel.json >/dev/null \
+  || fail "vercel.json /:path* rewrite must target service \"web\""
+
+echo "OK: vercel.json parses; web/api services configured and rewrites ordered properly"
 
 # 2. .env.example — both server-side secrets are documented.
 grep -q '^DATABASE_URL=' .env.example || fail ".env.example is missing DATABASE_URL"
