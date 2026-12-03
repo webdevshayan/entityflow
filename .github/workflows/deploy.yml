@@ -64,8 +64,12 @@ jobs:
         run: npm test -- --run
 
       # Dependency audit gate (issue #13). Currently non-blocking: 14 triaged
-      # advisories (3 critical, 2 high, 9 moderate) sit in the web dev
-      # toolchain and need breaking version bumps — triaged in PR #32. Flip
+      # advisories (3 critical, 2 high, 9 moderate) need breaking version
+      # bumps — triaged in PR #32. Most sit in the dev toolchain
+      # (esbuild/minimatch/vitest), but next@14.2.35 (runtime) is
+      # critical-rated via 2025 advisories and postcss@8.4.31 (runtime) is
+      # high — next pins postcss exactly and no 14.x/8.x release clears
+      # them, so only the planned major bump (next@16.x) fixes those. Flip
       # continue-on-error to false once that dependency bump lands.
       - name: Dependency audit (npm)
         working-directory: apps/web
