@@ -95,7 +95,7 @@ describe('login page', () => {
     );
     render(<LoginPage />);
     fillForm('ada@example.com', 'correct horse battery');
-    const button = screen.getByRole('button', { name: /sign in/i });
+    const button = screen.getByRole('button', { name: /sign in/i }) as HTMLButtonElement;
 
     fireEvent.click(button);
 
