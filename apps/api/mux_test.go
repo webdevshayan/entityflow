@@ -85,6 +85,10 @@ func TestAuthMiddlewareRoutes(t *testing.T) {
 			name: "protected route accepts valid token", method: http.MethodGet, target: "/api/leads",
 			token: "Bearer " + signHS256(t, wiringSecret, user.ID), want: http.StatusOK,
 		},
+		{
+			name: "upload route rejects missing token", method: http.MethodPost, target: "/api/leads/upload",
+			want: http.StatusUnauthorized,
+		},
 	}
 
 	for _, tt := range tests {
