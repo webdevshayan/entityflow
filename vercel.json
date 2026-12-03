@@ -9,7 +9,7 @@
       "framework": "go",
       "functions": {
         "**/*.go": {
-          "memory": 1024,
+          "memory": 300,
           "maxDuration": 30
         }
       }
