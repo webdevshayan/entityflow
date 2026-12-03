@@ -14,6 +14,7 @@ import (
 
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
+	"github.com/webdevshayan/entityflow/apps/api/leads/upload"
 )
 
 // NewMux wires every API route in one place so routing stays flat and easy
@@ -29,6 +30,10 @@ func NewMux(store auth.UserStore, leadsStore leads.Store, secret string) http.Ha
 	leadsAPI := auth.RequireAuth(secret)(leads.NewLeadsHandler(leadsStore))
 	mux.Handle("/api/leads", leadsAPI)
 	mux.Handle("/api/leads/", leadsAPI)
+
+	// CSV bulk import; the exact-with-method pattern outranks the
+	// /api/leads/ subtree above.
+	mux.Handle("/api/leads/upload", auth.RequireAuth(secret)(upload.NewHandler(leadsStore)))
 
 	return mux
 }
