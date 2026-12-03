@@ -129,3 +129,54 @@ func TestAuthMiddlewareRoutes(t *testing.T) {
 		})
 	}
 }
+
+// TestExpensiveRoutesRateLimited: the CSV upload endpoint and the LLM resolve
+// endpoint are per-client rate limited — the issue #13 hardening must cover
+// the expensive routes too, not just login. The budget comes from env so the
+// test can pin it at one request per window.
+func TestExpensiveRoutesRateLimited(t *testing.T) {
+	t.Setenv("UPLOAD_RATE_LIMIT", "1")
+	t.Setenv("UPLOAD_RATE_LIMIT_WINDOW", "1m")
+	t.Setenv("RESOLVE_RATE_LIMIT", "1")
+	t.Setenv("RESOLVE_RATE_LIMIT_WINDOW", "1m")
+
+	store := auth.NewInMemoryUserStore()
+	hash, err := bcrypt.GenerateFromPassword([]byte("correct horse battery"), 10)
+	if err != nil {
+		t.Fatalf("hash password: %v", err)
+	}
+	user, err := store.CreateUser("ada@example.com", string(hash))
+	if err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+
+	handler := NewMux(store, leads.NewInMemoryStore(), stubProvider{}, wiringSecret)
+	token := "Bearer " + signHS256(t, wiringSecret, user.ID)
+
+	for _, path := range []string{"/api/resolve", "/api/leads/upload"} {
+		t.Run(path, func(t *testing.T) {
+			doPost := func() *httptest.ResponseRecorder {
+				req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("{}"))
+				req.Header.Set("Authorization", token)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("X-Forwarded-For", "203.0.113.7")
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				return rec
+			}
+
+			first := doPost()
+			if first.Code == http.StatusTooManyRequests {
+				t.Fatalf("first request to %s must be within budget, got 429", path)
+			}
+
+			second := doPost()
+			if second.Code != http.StatusTooManyRequests {
+				t.Fatalf("second request to %s must be 429 once the budget is exhausted, got %d", path, second.Code)
+			}
+			if second.Header().Get("Retry-After") == "" {
+				t.Fatal("the 429 response must carry a Retry-After hint")
+			}
+		})
+	}
+}
