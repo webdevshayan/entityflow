@@ -54,7 +54,7 @@ describe('aiHeaders — tenant JWT + BYOK (PR #28 review fix)', () => {
   it('resolveLeads sends the tenant JWT alongside the BYOK header', async () => {
     sessionStorage.setItem('ef_jwt', JWT);
     sessionStorage.setItem(BYOK_STORAGE_KEY, KEY);
-    const fetchMock = vi.fn(async () => ({
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => ({
       ok: true,
       status: 200,
       json: async () => ({ entities: [] }),
@@ -63,7 +63,7 @@ describe('aiHeaders — tenant JWT + BYOK (PR #28 review fix)', () => {
 
     await resolveLeads(['lead-1']);
 
-    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
     expect(init.headers).toMatchObject({
       Authorization: `Bearer ${JWT}`,
       'X-LLM-API-Key': KEY,
