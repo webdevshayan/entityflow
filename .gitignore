@@ -27,3 +27,6 @@ apps/api/bin/
 .idea/
 .vscode/
 *.log
+
+# TypeScript incremental build caches — never tracked (PR #28 review).
+*.tsbuildinfo
