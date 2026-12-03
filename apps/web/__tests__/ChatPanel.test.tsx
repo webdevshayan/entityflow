@@ -22,8 +22,10 @@ const TEST_KEY = 'sk-test-abc123';
 type MockResponse = {
   ok: boolean;
   status: number;
+  contentType: string;
   body: unknown;
   json: () => Promise<unknown>;
+  headers: { get(name: string): string | null };
 };
 
 interface StreamController {
@@ -31,8 +33,31 @@ interface StreamController {
   close(): void;
 }
 
+function headerLookup(entries: Record<string, string>): MockResponse['headers'] {
+  return { get: (name) => entries[name.toLowerCase()] ?? null };
+}
+
+// A REALISTIC JSON response: browsers always deliver a ReadableStream body
+// (even for JSON), so the mock streams the JSON text and advertises the
+// content-type — this is what pins the client's content-type branching.
 function jsonResponse(body: unknown, ok = true, status = 200): MockResponse {
-  return { ok, status, body: null, json: () => Promise.resolve(body) };
+  const text = JSON.stringify(body);
+  const encoder = new TextEncoder();
+  const payload = new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(encoder.encode(text));
+      c.close();
+    },
+  });
+
+  return {
+    ok,
+    status,
+    contentType: 'application/json',
+    body: payload,
+    json: () => Promise.resolve(body),
+    headers: headerLookup({ 'content-type': 'application/json' }),
+  };
 }
 
 // A fetch mock whose response body is a real ReadableStream the test drives
@@ -47,7 +72,14 @@ function mockStreamResponse(): { response: MockResponse; stream: StreamControlle
   const encoder = new TextEncoder();
 
   return {
-    response: { ok: true, status: 200, body, json: () => Promise.resolve({}) },
+    response: {
+      ok: true,
+      status: 200,
+      contentType: 'text/plain',
+      body,
+      json: () => Promise.resolve({}),
+      headers: headerLookup({ 'content-type': 'text/plain' }),
+    },
     stream: {
       enqueueText(text) {
         controller.enqueue(encoder.encode(text));
@@ -189,7 +221,7 @@ describe('chat panel (issue #12)', () => {
     expect(screen.getByTestId('chat-assistant-text').textContent).toContain('Hello there');
   });
 
-  it('falls back to a JSON {reply} body when the response is not a stream', async () => {
+  it('renders a JSON {reply} response as chat text exactly once (no raw JSON in the bubble)', async () => {
     const fetchMock = installFetch(async (url) => {
       if (url.includes('/api/chat')) {
         return jsonResponse({ reply: 'plain reply' });
@@ -200,9 +232,43 @@ describe('chat panel (issue #12)', () => {
 
     typeAndSend('hello there');
     await waitFor(() =>
-      expect(screen.getByTestId('chat-assistant-text').textContent).toContain('plain reply'),
+      expect(screen.getByTestId('chat-assistant-text').textContent).toBe('plain reply')
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a clean alert when a non-2xx response has a non-JSON body', async () => {
+    const fetchMock = installFetch(async (url) => {
+      if (url.includes('/api/chat')) {
+        const encoder = new TextEncoder();
+        const html = new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(encoder.encode('<html>502 Gateway</html>'));
+            c.close();
+          },
+        });
+
+        return {
+          ok: false,
+          status: 502,
+          contentType: 'text/html',
+          body: html,
+          json: () => Promise.reject(new TypeError("Unexpected token '<'")),
+          headers: headerLookup({ 'content-type': 'text/html' }),
+        };
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    render(<ChatPanel />);
+
+    typeAndSend('hello there');
+
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).not.toContain('Unexpected token');
+    expect(alert.textContent).toContain('chat_failed');
+    // The failed optimistic message is still marked, not dropped.
+    expect(screen.getByTestId('chat-message-user').className).toContain('chat-message-failed');
   });
 
   it('on failure: alert with Retry action, optimistic message marked failed and kept', async () => {
