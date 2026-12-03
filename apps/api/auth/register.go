@@ -14,6 +14,17 @@ import (
 // policy is issue #13's job.
 const minPasswordLength = 8
 
+// Input bounds for unauthenticated credential bodies. maxPasswordBytes
+// mirrors bcrypt's 72-byte input limit: longer passwords make
+// GenerateFromPassword error, which would answer register with a misleading
+// 500 — reject them at the edge instead. maxEmailBytes matches the leads
+// API's email cap (320) so a hostile body cannot mint oversized map keys in
+// the user store.
+const (
+	maxPasswordBytes = 72
+	maxEmailBytes    = 320
+)
+
 // credentials is the request body shared by register and login.
 type credentials struct {
 	Email    string `json:"email"`
@@ -32,6 +43,9 @@ func decodeCredentials(w http.ResponseWriter, r *http.Request) (credentials, err
 	if err := json.NewDecoder(body).Decode(&creds); err != nil {
 		return creds, errInvalidRequest
 	}
+	if len(creds.Email) > maxEmailBytes || len(creds.Password) > maxPasswordBytes {
+		return creds, errInvalidRequest
+	}
 	if _, err := mail.ParseAddress(creds.Email); err != nil || len(creds.Password) < minPasswordLength {
 		return creds, errInvalidRequest
 	}
@@ -39,8 +53,12 @@ func decodeCredentials(w http.ResponseWriter, r *http.Request) (credentials, err
 	return creds, nil
 }
 
-// handleRegister creates the user with a bcrypt-hashed password and returns
-// only id + email — never the hash.
+// handleRegister creates the user with a bcrypt-hashed password. The response
+// is deliberately identical for new and already-registered emails — a 409
+// "email_taken" would let an attacker enumerate which addresses have accounts
+// (security flaw #19). Both paths answer 201 {"status":"created"}; duplicates
+// are silently absorbed, and a real duplicate simply cannot log in with the
+// attacker-supplied password. Email verification (#13) closes the UX gap.
 func (h *authHandler) handleRegister(w http.ResponseWriter, r *http.Request) {
 	creds, err := decodeCredentials(w, r)
 	if err != nil {
@@ -54,15 +72,14 @@ func (h *authHandler) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := h.store.CreateUser(creds.Email, string(hash))
-	if errors.Is(err, ErrEmailTaken) {
-		httputil.WriteJSON(w, http.StatusConflict, map[string]string{"error": "email_taken"})
-		return
-	}
-	if err != nil {
+	_, err = h.store.CreateUser(creds.Email, string(hash))
+	if err != nil && !errors.Is(err, ErrEmailTaken) {
 		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 		return
 	}
 
-	httputil.WriteJSON(w, http.StatusCreated, map[string]string{"id": user.ID, "email": user.Email})
+	// Same response for created and duplicate: no status or body difference
+	// an attacker could measure. The bcrypt cost above already equalizes the
+	// request timing for both paths.
+	httputil.WriteJSON(w, http.StatusCreated, map[string]string{"status": "created"})
 }
