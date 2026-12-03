@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -69,9 +68,7 @@ func TestLoginRateLimitReturns429AfterThreshold(t *testing.T) {
 	t.Setenv("AUTH_RATE_LIMIT", "3")
 	t.Setenv("AUTH_RATE_LIMIT_WINDOW", "10s")
 
-	store := auth.NewInMemoryUserStore()
-	seedUser(t, store)
-	handler := NewMux(store, leads.NewInMemoryStore(), stubProvider{}, wiringSecret)
+	handler, _ := newAuditMux(t)
 
 	for i := 0; i < 3; i++ {
 		rec := doLogin(handler, loginBody("ada@example.com", "wrong password"))
@@ -134,8 +131,7 @@ func TestLoginRateLimitWindowResets(t *testing.T) {
 // TestSecurityHeadersOnEveryResponse: hardening headers ride on every
 // response, public or protected.
 func TestSecurityHeadersOnEveryResponse(t *testing.T) {
-	store := auth.NewInMemoryUserStore()
-	handler := NewMux(store, leads.NewInMemoryStore(), stubProvider{}, wiringSecret)
+	handler, _ := newAuditMux(t)
 
 	targets := []string{"/api/health", "/api/auth/login", "/api/leads"}
 	for _, target := range targets {
@@ -232,7 +228,15 @@ func TestBYOKAuditNoCommittedKeysNoPersistence(t *testing.T) {
 
 	skipDirs := map[string]bool{".git": true, "node_modules": true, ".next": true, "dist": true, ".turbo": true}
 
-	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
+	// os.Root keeps every read inside the repo root — symlink-safe and
+	// race-free, which is exactly what gosec's G122 wants from a walk.
+	repoRoot, err := os.OpenRoot("..")
+	if err != nil {
+		t.Fatalf("open repo root: %v", err)
+	}
+	defer func() { _ = repoRoot.Close() }()
+
+	err = fs.WalkDir(repoRoot.FS(), ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -247,9 +251,7 @@ func TestBYOKAuditNoCommittedKeysNoPersistence(t *testing.T) {
 			return nil
 		}
 
-		// The path comes from WalkDir over the fixed repo root (".."), never
-		// from caller input — reading it is the whole point of this audit.
-		raw, readErr := os.ReadFile(path) // #nosec G304
+		raw, readErr := repoRoot.ReadFile(path)
 		if readErr != nil {
 			return readErr
 		}
