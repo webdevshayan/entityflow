@@ -20,6 +20,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/webdevshayan/entityflow/apps/api/auth"
+	"github.com/webdevshayan/entityflow/apps/api/internal/limiter"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
 )
 
@@ -48,6 +49,18 @@ func doLogin(handler http.Handler, body string) *httptest.ResponseRecorder {
 	handler.ServeHTTP(rec, req)
 
 	return rec
+}
+
+// newAuditMux builds the fully-wired mux with a fresh store and one seeded
+// user — the common setup of the rate-limit and header tests.
+func newAuditMux(t *testing.T) (http.Handler, auth.User) {
+	t.Helper()
+
+	store := auth.NewInMemoryUserStore()
+	user := seedUser(t, store)
+	handler := NewMux(store, leads.NewInMemoryStore(), stubProvider{}, wiringSecret)
+
+	return handler, user
 }
 
 // TestLoginRateLimitReturns429AfterThreshold: repeated login attempts from
@@ -94,14 +107,15 @@ func TestLoginRateLimitReturns429AfterThreshold(t *testing.T) {
 }
 
 // TestLoginRateLimitWindowResets: after the window elapses the budget is
-// restored without a process restart.
+// restored without a process restart. A fake clock drives the limiter so
+// the reset is verified deterministically — no wall-clock sleeps.
 func TestLoginRateLimitWindowResets(t *testing.T) {
-	t.Setenv("AUTH_RATE_LIMIT", "1")
-	t.Setenv("AUTH_RATE_LIMIT_WINDOW", "80ms")
+	now := time.Unix(1_700_000_000, 0)
+	budget := limiter.NewAt(1, time.Minute, func() time.Time { return now })
 
 	store := auth.NewInMemoryUserStore()
 	seedUser(t, store)
-	handler := NewMux(store, leads.NewInMemoryStore(), stubProvider{}, wiringSecret)
+	handler := auth.NewAuthHandlerWithLimiter(store, wiringSecret, budget)
 
 	if rec := doLogin(handler, loginBody("ada@example.com", "wrong password")); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("first attempt status = %d, want 401", rec.Code)
@@ -110,7 +124,7 @@ func TestLoginRateLimitWindowResets(t *testing.T) {
 		t.Fatalf("second attempt status = %d, want 429 within the window", rec.Code)
 	}
 
-	time.Sleep(150 * time.Millisecond)
+	now = now.Add(2 * time.Minute)
 
 	if rec := doLogin(handler, loginBody("ada@example.com", "wrong password")); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("post-reset status = %d, want 401 (window reset)", rec.Code)
@@ -233,7 +247,9 @@ func TestBYOKAuditNoCommittedKeysNoPersistence(t *testing.T) {
 			return nil
 		}
 
-		raw, readErr := os.ReadFile(path)
+		// The path comes from WalkDir over the fixed repo root (".."), never
+		// from caller input — reading it is the whole point of this audit.
+		raw, readErr := os.ReadFile(path) // #nosec G304
 		if readErr != nil {
 			return readErr
 		}
