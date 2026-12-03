@@ -232,13 +232,13 @@ describe('chat panel (issue #12)', () => {
 
     typeAndSend('hello there');
     await waitFor(() =>
-      expect(screen.getByTestId('chat-assistant-text').textContent).toBe('plain reply')
+      expect(screen.getByTestId('chat-assistant-text').textContent).toBe('plain reply'),
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('shows a clean alert when a non-2xx response has a non-JSON body', async () => {
-    const fetchMock = installFetch(async (url) => {
+    installFetch(async (url) => {
       if (url.includes('/api/chat')) {
         const encoder = new TextEncoder();
         const html = new ReadableStream<Uint8Array>({

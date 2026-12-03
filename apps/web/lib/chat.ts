@@ -1,10 +1,13 @@
-// Chat API client (issue #12). Every request carries the BYOK key from #9's
-// sessionStorage store via aiHeaders() — the header is simply absent when no
-// key is saved, so the backend answers 401 byok_key_required instead of
-// leaking anything. Replies arrive either as a streamed sequence of text
-// chunks (a ReadableStream body, rendered progressively as chunks arrive) or,
-// while the backend returns JSON, as a single {"reply"} payload; both shapes
-// funnel through onDelta so the UI treats them identically.
+// Chat API client (issue #12, review fix on PR #31). Every request carries
+// the tenant JWT and BYOK headers from aiHeaders() (#9 store + #28 review
+// fix). Replies are dispatched on the response's content-type — the only
+// reliable discriminator, because in a real browser resp.body is ALWAYS a
+// ReadableStream, even for JSON:
+//   application/json -> parse the {"reply"} envelope once, feed it through
+//                        onDelta as a single chunk (today's #11 backend);
+//   anything else    -> stream the body chunk-by-chunk as text deltas.
+// Non-2xx envelopes that fail to parse as JSON (e.g. a proxy's HTML error
+// page) surface the clean chat_failed message instead of a parse crash.
 import { aiHeaders, apiErrorMessage } from './ai';
 
 export interface ChatTurn {
@@ -23,27 +26,36 @@ export async function streamChat(
     body: JSON.stringify({ message, history }),
   });
   if (!resp.ok) {
-    const body: unknown = await resp.json();
-    throw new Error(apiErrorMessage(body));
+    let body: unknown = null;
+    try {
+      body = await resp.json();
+    } catch {
+      body = null;
+    }
+    throw new Error(apiErrorMessage(body, 'chat_failed'));
+  }
+
+  if ((resp.headers.get('content-type') ?? '').includes('application/json')) {
+    const payload: unknown = await resp.json();
+    const reply = (payload as { reply?: unknown }).reply;
+    onDelta(typeof reply === 'string' ? reply : '');
+    return;
   }
 
   const stream = resp.body;
-  if (stream !== null && typeof stream.getReader === 'function') {
-    const reader = stream.getReader();
-    const decoder = new TextDecoder();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) {
-        return;
-      }
-      const delta = decoder.decode(value, { stream: true });
-      if (delta) {
-        onDelta(delta);
-      }
+  const reader = stream?.getReader();
+  if (!reader) {
+    return;
+  }
+  const decoder = new TextDecoder();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      return;
+    }
+    const delta = decoder.decode(value, { stream: true });
+    if (delta) {
+      onDelta(delta);
     }
   }
-
-  const payload: unknown = await resp.json();
-  const reply = (payload as { reply?: unknown }).reply;
-  onDelta(typeof reply === 'string' ? reply : '');
 }
