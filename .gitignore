@@ -27,3 +27,4 @@ apps/api/bin/
 .idea/
 .vscode/
 *.log
+apps/web/*.tsbuildinfo
