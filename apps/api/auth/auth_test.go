@@ -130,7 +130,7 @@ func TestAuthRegisterDuplicateEmail(t *testing.T) {
 }
 
 // TestAuthRegisterInvalidRequests: malformed or missing bodies, invalid
-// emails, and weak passwords are all 422.
+// emails, weak passwords and over-cap inputs are all 422.
 func TestAuthRegisterInvalidRequests(t *testing.T) {
 	tests := []struct {
 		name string
@@ -141,6 +141,8 @@ func TestAuthRegisterInvalidRequests(t *testing.T) {
 		{name: "missing password", body: `{"email":"ada@example.com"}`},
 		{name: "invalid email", body: `{"email":"not-an-email","password":"correct horse battery"}`},
 		{name: "short password", body: `{"email":"ada@example.com","password":"123"}`},
+		{name: "oversize password", body: `{"email":"ada@example.com","password":"` + strings.Repeat("a", 73) + `"}`},
+		{name: "oversize email", body: `{"email":"` + strings.Repeat("a", 400) + `@example.com","password":"correct horse battery"}`},
 	}
 
 	handler := NewAuthHandler(NewInMemoryUserStore(), testSecret)

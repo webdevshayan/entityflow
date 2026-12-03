@@ -14,6 +14,17 @@ import (
 // policy is issue #13's job.
 const minPasswordLength = 8
 
+// Input bounds for unauthenticated credential bodies. maxPasswordBytes
+// mirrors bcrypt's 72-byte input limit: longer passwords make
+// GenerateFromPassword error, which would answer register with a misleading
+// 500 — reject them at the edge instead. maxEmailBytes matches the leads
+// API's email cap (320) so a hostile body cannot mint oversized map keys in
+// the user store.
+const (
+	maxPasswordBytes = 72
+	maxEmailBytes    = 320
+)
+
 // credentials is the request body shared by register and login.
 type credentials struct {
 	Email    string `json:"email"`
@@ -30,6 +41,9 @@ func decodeCredentials(w http.ResponseWriter, r *http.Request) (credentials, err
 
 	body := http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(body).Decode(&creds); err != nil {
+		return creds, errInvalidRequest
+	}
+	if len(creds.Email) > maxEmailBytes || len(creds.Password) > maxPasswordBytes {
 		return creds, errInvalidRequest
 	}
 	if _, err := mail.ParseAddress(creds.Email); err != nil || len(creds.Password) < minPasswordLength {
