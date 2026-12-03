@@ -36,7 +36,8 @@ func NewMux(store auth.UserStore, leadsStore leads.Store, chatProvider llm.Clien
 	mux.Handle("/api/leads", leadsAPI)
 	mux.Handle("/api/leads/", leadsAPI)
 
-	return mux
+	// Security headers ride on every response (issue #13).
+	return securityHeaders(mux)
 }
 
 // portFromEnv returns the listen port from PORT, falling back to 8080 for
