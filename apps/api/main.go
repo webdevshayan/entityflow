@@ -14,6 +14,7 @@ import (
 
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
+	"github.com/webdevshayan/entityflow/apps/api/leads/upload"
 	"github.com/webdevshayan/entityflow/apps/api/resolve"
 )
 
@@ -30,6 +31,10 @@ func NewMux(store auth.UserStore, leadsStore leads.Store, secret string) http.Ha
 	leadsAPI := auth.RequireAuth(secret)(leads.NewLeadsHandler(leadsStore))
 	mux.Handle("/api/leads", leadsAPI)
 	mux.Handle("/api/leads/", leadsAPI)
+
+	// CSV bulk import; the exact-with-method pattern outranks the
+	// /api/leads/ subtree above.
+	mux.Handle("/api/leads/upload", auth.RequireAuth(secret)(upload.NewHandler(leadsStore)))
 
 	// LLM entity resolution: the provider client talks to any
 	// OpenAI-compatible backend (LLM_BASE_URL / LLM_MODEL) with the user's
