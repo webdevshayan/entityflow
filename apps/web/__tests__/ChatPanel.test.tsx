@@ -60,8 +60,8 @@ function mockStreamResponse(): { response: MockResponse; stream: StreamControlle
 }
 
 function installFetch(handler: (url: string, init: RequestInit) => Promise<MockResponse>) {
-  const fetchMock = vi.fn(
-    async (input: RequestInfo | URL, init?: RequestInit) => handler(String(input), init ?? {})
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+    handler(String(input), init ?? {}),
   );
 
   vi.stubGlobal('fetch', fetchMock);
@@ -70,7 +70,9 @@ function installFetch(handler: (url: string, init: RequestInit) => Promise<MockR
 }
 
 function calledWith(fetchMock: ReturnType<typeof vi.fn>, needle: string): [string, RequestInit] {
-  const call = fetchMock.mock.calls.find((c) => String(c[0]).includes(needle));
+  // The LAST matching call — a multi-exchange conversation asserts on the
+  // most recent request, not the first.
+  const call = [...fetchMock.mock.calls].reverse().find((c) => String(c[0]).includes(needle));
   if (!call) {
     throw new Error(`no fetch call matching ${needle}`);
   }
@@ -114,7 +116,7 @@ describe('chat panel (issue #12)', () => {
     typeAndSend('first question');
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     await waitFor(() =>
-      expect(screen.getByTestId('chat-assistant-text')).toHaveTextContent('first answer')
+      expect(screen.getByTestId('chat-assistant-text').textContent).toContain('first answer'),
     );
 
     const user = screen.getByTestId('chat-message-user');
@@ -122,23 +124,21 @@ describe('chat panel (issue #12)', () => {
     expect(user.className).toContain('chat-message-user');
     expect(assistant.className).toContain('chat-message-assistant');
     expect(user.className).not.toEqual(assistant.className);
-    expect(screen.getByTestId('chat-message-user')).toHaveTextContent('first question');
+    expect(screen.getByTestId('chat-message-user').textContent).toContain('first question');
   });
 
   it('sending appends an optimistic user message and POSTs /api/chat with the BYOK header', async () => {
     // A pending fetch keeps the exchange in flight so the optimistic state is observable.
     const fetchMock = vi.fn(
-      () => new Promise<MockResponse>(() => undefined)
+      () => new Promise<MockResponse>(() => undefined),
     ) as unknown as ReturnType<typeof vi.fn>;
     vi.stubGlobal('fetch', fetchMock);
     render(<ChatPanel />);
 
     typeAndSend('hello there');
 
-    await waitFor(() =>
-      expect(screen.getAllByTestId('chat-message-user')).toHaveLength(1)
-    );
-    expect(screen.getByTestId('chat-message-user')).toHaveTextContent('hello there');
+    await waitFor(() => expect(screen.getAllByTestId('chat-message-user')).toHaveLength(1));
+    expect(screen.getByTestId('chat-message-user').textContent).toContain('hello there');
 
     const [url, init] = calledWith(fetchMock, '/api/chat');
     expect(url).toBe('/api/chat');
@@ -150,7 +150,7 @@ describe('chat panel (issue #12)', () => {
   it('shows a thinking indicator and disables the input while a reply is pending', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(() => new Promise<MockResponse>(() => undefined))
+      vi.fn(() => new Promise<MockResponse>(() => undefined)),
     );
     render(<ChatPanel />);
 
@@ -173,20 +173,20 @@ describe('chat panel (issue #12)', () => {
 
     stream.enqueueText('Hel');
     await waitFor(() =>
-      expect(screen.getByTestId('chat-assistant-text')).toHaveTextContent('Hel')
+      expect(screen.getByTestId('chat-assistant-text').textContent).toContain('Hel'),
     );
 
     stream.enqueueText('lo there');
     stream.close();
     await waitFor(() =>
-      expect(screen.getByTestId('chat-assistant-text')).toHaveTextContent('Hello there')
+      expect(screen.getByTestId('chat-assistant-text').textContent).toContain('Hello there'),
     );
 
     // The final message persists and the pending state clears.
     expect(screen.queryByTestId('chat-thinking')).toBeNull();
     const input = screen.getByLabelText('Message') as HTMLInputElement;
     expect(input.disabled).toBe(false);
-    expect(screen.getByTestId('chat-assistant-text')).toHaveTextContent('Hello there');
+    expect(screen.getByTestId('chat-assistant-text').textContent).toContain('Hello there');
   });
 
   it('falls back to a JSON {reply} body when the response is not a stream', async () => {
@@ -200,7 +200,7 @@ describe('chat panel (issue #12)', () => {
 
     typeAndSend('hello there');
     await waitFor(() =>
-      expect(screen.getByTestId('chat-assistant-text')).toHaveTextContent('plain reply')
+      expect(screen.getByTestId('chat-assistant-text').textContent).toContain('plain reply'),
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -246,7 +246,7 @@ describe('chat panel (issue #12)', () => {
     fireEvent.click(screen.getByRole('button', { name: /retry/i }));
 
     await waitFor(() =>
-      expect(screen.getByTestId('chat-assistant-text')).toHaveTextContent('recovered reply')
+      expect(screen.getByTestId('chat-assistant-text').textContent).toContain('recovered reply'),
     );
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByTestId('chat-message-user').className).not.toContain('chat-message-failed');
@@ -272,7 +272,7 @@ describe('chat panel (issue #12)', () => {
 
     typeAndSend('first question');
     await waitFor(() =>
-      expect(screen.getByTestId('chat-assistant-text')).toHaveTextContent('first answer')
+      expect(screen.getByTestId('chat-assistant-text').textContent).toContain('first answer'),
     );
 
     typeAndSend('second question');
@@ -293,15 +293,13 @@ describe('chat panel (issue #12)', () => {
   it('leaves the BYOK header absent when no key is saved', async () => {
     sessionStorage.clear();
     const fetchMock = vi.fn(
-      () => new Promise<MockResponse>(() => undefined)
+      () => new Promise<MockResponse>(() => undefined),
     ) as unknown as ReturnType<typeof vi.fn>;
     vi.stubGlobal('fetch', fetchMock);
     render(<ChatPanel />);
 
     typeAndSend('hello there');
-    await waitFor(() =>
-      expect(screen.getAllByTestId('chat-message-user')).toHaveLength(1)
-    );
+    await waitFor(() => expect(screen.getAllByTestId('chat-message-user')).toHaveLength(1));
 
     const [, init] = calledWith(fetchMock, '/api/chat');
     expect(init.headers).not.toHaveProperty('X-LLM-API-Key');
