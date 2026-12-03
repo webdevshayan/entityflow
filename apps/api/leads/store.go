@@ -37,6 +37,11 @@ var ErrTenantFull = errors.New("tenant lead limit reached")
 // one account cannot exhaust the shared process (security flaw #24).
 const maxLeadsPerTenant = 1000
 
+// maxListLimit bounds the page size List serves regardless of caller, so
+// the (page-1)*limit offset product stays inside int range after the page
+// clamp below.
+const maxListLimit = 1000
+
 // LeadPatch is the update payload. A nil field means "leave untouched"; a
 // non-nil one — including an empty string — is applied verbatim, so a PATCH
 // can update and also clear optional fields. The pointer-per-field shape is
@@ -104,12 +109,24 @@ func (s *InMemoryStore) List(tenantID string, page, limit int) ([]Lead, int, err
 	total := len(tenantLeads)
 
 	// Defensive clamps: handlers clamp too, but the store must never slice
-	// out of bounds no matter who calls it.
+	// out of bounds no matter who calls it. page and limit are attacker-
+	// controlled integers; without caps their product overflows int and
+	// wraps negative, which sent the newest-first loop indexing far past
+	// the slice (a handler panic on GET /api/leads?page=500000000000000000).
+	if limit < 1 {
+		limit = 1
+	}
+	if limit > maxListLimit {
+		limit = maxListLimit
+	}
 	if page < 1 {
 		page = 1
 	}
-	if limit < 1 {
-		limit = 1
+	// Any page beyond what total/limit can index is equivalent to "past
+	// the end"; clamping there also keeps the offset product inside int
+	// range no matter how large page and limit arrive.
+	if page > total/limit+2 {
+		page = total/limit + 2
 	}
 
 	lo := (page - 1) * limit

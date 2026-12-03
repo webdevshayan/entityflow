@@ -169,14 +169,26 @@ func (h *leadsHandler) leadOrError(w http.ResponseWriter, r *http.Request) (Lead
 }
 
 // pageParams reads ?page=&limit= with the contract defaults (1 and 25),
-// clamped to sane bounds; junk values fall back to the defaults.
+// clamped to sane bounds; junk values fall back to the defaults. Page is
+// capped too — huge values are meaningless for a bounded collection and
+// used to overflow the store's offset arithmetic.
 func pageParams(r *http.Request) (int, int) {
-	const defaultPage, defaultLimit = 1, 25
+	const (
+		defaultPage  = 1
+		defaultLimit = 25
+		// maxPage caps the attacker-controlled page query: anything beyond
+		// it is past the end of any bounded collection, and unbounded
+		// values used to overflow the store's offset arithmetic.
+		maxPage = 1_000_000
+	)
 
 	page := intParam(r, "page", defaultPage)
 	limit := intParam(r, "limit", defaultLimit)
 	if page < 1 {
 		page = 1
+	}
+	if page > maxPage {
+		page = maxPage
 	}
 	if limit < 1 {
 		limit = defaultLimit

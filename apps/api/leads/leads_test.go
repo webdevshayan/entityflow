@@ -500,3 +500,48 @@ func TestLeadsCreateEnforcesTenantLimit(t *testing.T) {
 		t.Errorf("other tenant create status = %d, want 201 — one tenant must not block others", recOther.Code)
 	}
 }
+
+// TestLeadsListHugePageReturnsCleanEmptyPage: a page number large enough to
+// overflow int in the store's (page-1)*limit offset product used to panic the
+// request goroutine (index out of range). It must answer a clean, empty page
+// instead — and the store must hold that clamp defensively for any caller.
+func TestLeadsListHugePageReturnsCleanEmptyPage(t *testing.T) {
+	handler, store := mounted(t)
+	token := signToken(t, "tenant-a")
+
+	createLead(t, handler, token, `{"name":"lead-1"}`)
+
+	rec := doJSON(t, handler, http.MethodGet, "/api/leads?page=500000000000000000", token, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	var page struct {
+		Data []map[string]any `json:"data"`
+		Meta struct {
+			Total int `json:"total"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatalf("list body is not the expected envelope: %v", err)
+	}
+	if len(page.Data) != 0 || page.Meta.Total != 1 {
+		t.Errorf("huge page = data %d leads, total %d; want empty data, total 1", len(page.Data), page.Meta.Total)
+	}
+
+	// Store level: the same huge page, and a huge limit, stay clamped instead
+	// of wrapping the offset negative.
+	items, total, err := store.List("tenant-a", 500000000000000000, 25)
+	if err != nil || len(items) != 0 || total != 1 {
+		t.Errorf("store List huge page = %d items, total %d, err %v; want 0 items, total 1, nil err", len(items), total, err)
+	}
+	items, total, err = store.List("tenant-a", 2, 1<<62)
+	if err != nil || len(items) != 0 || total != 1 {
+		t.Errorf("store List huge limit = %d items, total %d, err %v; want 0 items, total 1, nil err", len(items), total, err)
+	}
+	// The clamps must not disturb ordinary pagination: page 1 still returns
+	// the lead, newest first.
+	items, total, err = store.List("tenant-a", 1, 25)
+	if err != nil || len(items) != 1 || total != 1 || items[0].Name != "lead-1" {
+		t.Errorf("store List page 1 = %d items, total %d, err %v; want lead-1, total 1, nil err", len(items), total, err)
+	}
+}
