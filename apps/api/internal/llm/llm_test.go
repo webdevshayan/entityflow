@@ -24,6 +24,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 const testKey = "sk-user-llm-TEST-KEY"
@@ -143,5 +144,23 @@ func TestRedactRemovesSecret(t *testing.T) {
 	}
 	if unchanged := Redact("no secrets here", ""); unchanged != "no secrets here" {
 		t.Fatalf("Redact with an empty secret changed the text: %q", unchanged)
+	}
+}
+
+// TestProviderMessageTruncatesAtRuneBoundary: the raw-body fallback slice
+// must end on a rune boundary — a torn multi-byte rune would reach the
+// client as invalid UTF-8 (the JSON encoder renders replacement-char noise).
+func TestProviderMessageTruncatesAtRuneBoundary(t *testing.T) {
+	// 67 three-byte runes = 201 bytes; byte 200 lands inside the 67th rune.
+	body := []byte(strings.Repeat("日", 67))
+
+	msg := providerMessage(body)
+
+	want := strings.Repeat("日", 66)
+	if msg != want {
+		t.Fatalf("providerMessage = %d bytes, want the clean 66-rune prefix (%d bytes)", len(msg), len(want))
+	}
+	if strings.ContainsRune(msg, utf8.RuneError) {
+		t.Fatal("truncated message contains torn-rune replacement characters")
 	}
 }

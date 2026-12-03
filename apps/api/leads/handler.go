@@ -14,6 +14,17 @@ import (
 // maxLimit caps page size so one request can never pull unbounded pages.
 const maxLimit = 100
 
+// Resource bounds so one tenant (or one request) can never balloon the
+// process's memory (security flaw #24). The body cap matches the auth
+// endpoints' 1MB limit; the field caps bound every stored string.
+const (
+	maxBodyBytes  = 1 << 20
+	maxNameLen    = 200
+	maxCompanyLen = 200
+	maxEmailLen   = 320
+	maxNotesLen   = 10000
+)
+
 // leadsHandler carries the dependencies shared by the leads endpoints.
 type leadsHandler struct {
 	store Store
@@ -43,22 +54,16 @@ type leadBody struct {
 	Notes   string `json:"notes"`
 }
 
-// leadPatch is the update payload; pointers separate "absent" from empty.
-type leadPatch struct {
-	Name    *string `json:"name"`
-	Company *string `json:"company"`
-	Email   *string `json:"email"`
-	Notes   *string `json:"notes"`
-}
-
 // handleCreate validates and stores a lead owned by the JWT subject.
 func (h *leadsHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+
 	var body leadBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeValidation(w)
 		return
 	}
-	if strings.TrimSpace(body.Name) == "" {
+	if strings.TrimSpace(body.Name) == "" || !validFieldLengths(body.Name, body.Company, body.Email, body.Notes) {
 		writeValidation(w)
 		return
 	}
@@ -72,7 +77,7 @@ func (h *leadsHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	created, err := h.store.Create(lead)
 	if err != nil {
-		writeStoreError(w)
+		writeCreateError(w, err)
 		return
 	}
 
@@ -106,29 +111,30 @@ func (h *leadsHandler) handleGet(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, lead)
 }
 
-// handleUpdate merges the provided fields; unknown and foreign ids both 404.
+// handleUpdate applies the patch: absent fields stay untouched, present
+// fields are applied verbatim — including empty strings, so the optional
+// fields can be cleared — and a present-but-blank name is a 422, mirroring
+// create's "name is required" rule instead of silently ignoring what the
+// client sent. Unknown and foreign ids both 404.
 func (h *leadsHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
-	var patch leadPatch
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+
+	var patch LeadPatch
 	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
 		writeValidation(w)
 		return
 	}
-
-	changes := Lead{}
-	if patch.Name != nil && strings.TrimSpace(*patch.Name) != "" {
-		changes.Name = strings.TrimSpace(*patch.Name)
-	}
-	if patch.Company != nil {
-		changes.Company = *patch.Company
-	}
-	if patch.Email != nil {
-		changes.Email = *patch.Email
-	}
-	if patch.Notes != nil {
-		changes.Notes = *patch.Notes
+	if !validPatchLengths(patch) {
+		writeValidation(w)
+		return
 	}
 
-	updated, err := h.store.Update(auth.Subject(r.Context()), r.PathValue("id"), changes)
+	if patch.Name != nil && strings.TrimSpace(*patch.Name) == "" {
+		writeValidation(w)
+		return
+	}
+
+	updated, err := h.store.Update(auth.Subject(r.Context()), r.PathValue("id"), patch)
 	if err != nil {
 		writeStoreErrorOrNotFound(w, err)
 		return
@@ -163,14 +169,26 @@ func (h *leadsHandler) leadOrError(w http.ResponseWriter, r *http.Request) (Lead
 }
 
 // pageParams reads ?page=&limit= with the contract defaults (1 and 25),
-// clamped to sane bounds; junk values fall back to the defaults.
+// clamped to sane bounds; junk values fall back to the defaults. Page is
+// capped too — huge values are meaningless for a bounded collection and
+// used to overflow the store's offset arithmetic.
 func pageParams(r *http.Request) (int, int) {
-	const defaultPage, defaultLimit = 1, 25
+	const (
+		defaultPage  = 1
+		defaultLimit = 25
+		// maxPage caps the attacker-controlled page query: anything beyond
+		// it is past the end of any bounded collection, and unbounded
+		// values used to overflow the store's offset arithmetic.
+		maxPage = 1_000_000
+	)
 
 	page := intParam(r, "page", defaultPage)
 	limit := intParam(r, "limit", defaultLimit)
 	if page < 1 {
 		page = 1
+	}
+	if page > maxPage {
+		page = maxPage
 	}
 	if limit < 1 {
 		limit = defaultLimit
@@ -218,4 +236,42 @@ func writeStoreErrorOrNotFound(w http.ResponseWriter, err error) {
 	}
 
 	writeNotFound(w)
+}
+
+// writeCreateError maps the create-path store errors: a full tenant quota is
+// a 409 the client can act on; anything else stays a generic 500.
+func writeCreateError(w http.ResponseWriter, err error) {
+	if errors.Is(err, ErrTenantFull) {
+		httputil.WriteJSON(w, http.StatusConflict, map[string]string{"error": "tenant_limit_reached"})
+		return
+	}
+
+	writeStoreError(w)
+}
+
+// validFieldLengths bounds every stored string so one lead — and one tenant's
+// whole collection — has a deterministic memory footprint (#24).
+func validFieldLengths(name, company, email, notes string) bool {
+	return len(name) <= maxNameLen &&
+		len(company) <= maxCompanyLen &&
+		len(email) <= maxEmailLen &&
+		len(notes) <= maxNotesLen
+}
+
+// validPatchLengths applies the same bounds to present patch fields.
+func validPatchLengths(patch LeadPatch) bool {
+	if patch.Name != nil && len(*patch.Name) > maxNameLen {
+		return false
+	}
+	if patch.Company != nil && len(*patch.Company) > maxCompanyLen {
+		return false
+	}
+	if patch.Email != nil && len(*patch.Email) > maxEmailLen {
+		return false
+	}
+	if patch.Notes != nil && len(*patch.Notes) > maxNotesLen {
+		return false
+	}
+
+	return true
 }

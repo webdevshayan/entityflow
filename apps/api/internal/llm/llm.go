@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -213,7 +214,15 @@ func providerMessage(body []byte) string {
 
 	const maxLen = 200
 	if len(body) > maxLen {
-		return string(body[:maxLen])
+		cut := maxLen
+		// Back off to a rune boundary: byte-slicing mid-rune yields
+		// invalid UTF-8, which the JSON encoder renders as
+		// replacement-char noise in the client-facing message.
+		for cut > 0 && !utf8.RuneStart(body[cut]) {
+			cut--
+		}
+
+		return string(body[:cut])
 	}
 
 	return string(body)
