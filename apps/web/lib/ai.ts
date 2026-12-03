@@ -1,16 +1,38 @@
-// AI API clients (issue #9). Every AI call attaches the user's BYOK key per
-// request while one is saved; without a key the header is simply absent, so
-// the backend answers 401 byok_key_required rather than leaking anything.
+// AI API clients (issue #9, review fix on PR #28). Every AI call carries two
+// per-request headers: the tenant JWT (Authorization: Bearer <jwt> from
+// sessionStorage "ef_jwt" — the same store lib/leads.ts uses on the leads
+// chain, since every AI endpoint sits behind auth.RequireAuth) and the user's
+// BYOK key (X-LLM-API-Key) while one is saved; either header is simply
+// absent when its credential is missing, so the backend answers
+// 401 invalid_token / byok_key_required rather than leaking anything.
 import { getLlmKey } from './byok';
+
+export const JWT_STORAGE_KEY = 'ef_jwt';
 
 export interface ResolveResponse {
   entities: Array<{ id: string; name: string; lead_ids: string[]; confidence: number }>;
 }
 
+// Authorization headers for tenant-scoped calls (empty when logged out).
+// Mirrors lib/leads.ts tenantAuthHeaders(); on chain reunification the two
+// collapse into this one helper.
+export function tenantAuthHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const jwt = sessionStorage.getItem(JWT_STORAGE_KEY);
+  if (jwt) {
+    headers.Authorization = `Bearer ${jwt}`;
+  }
+
+  return headers;
+}
+
 export function aiHeaders(): Record<string, string> {
   const key = getLlmKey();
 
-  return key === null ? {} : { 'X-LLM-API-Key': key };
+  return {
+    ...tenantAuthHeaders(),
+    ...(key === null ? {} : { 'X-LLM-API-Key': key }),
+  };
 }
 
 export async function resolveLeads(leadIds: string[]): Promise<ResolveResponse> {
