@@ -2,6 +2,7 @@ package auth
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -248,5 +249,22 @@ func TestAuthRequireAuth(t *testing.T) {
 				t.Errorf("status = %d, want %d", rec.Code, tt.want)
 			}
 		})
+	}
+}
+
+// TestUserStoreBounded: the in-memory user store refuses to grow past
+// maxUsers — unauthenticated registration must not exhaust process memory.
+func TestUserStoreBounded(t *testing.T) {
+	store := NewInMemoryUserStore()
+
+	for i := 0; i < maxUsers; i++ {
+		email := fmt.Sprintf("user-%d@example.com", i)
+		if _, err := store.CreateUser(email, "$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdummy"); err != nil {
+			t.Fatalf("create user %d failed early: %v", i+1, err)
+		}
+	}
+
+	if _, err := store.CreateUser("one-too-many@example.com", "$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdummy"); err != ErrUserStoreFull {
+		t.Errorf("over-cap create err = %v, want ErrUserStoreFull", err)
 	}
 }
