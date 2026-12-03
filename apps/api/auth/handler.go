@@ -64,7 +64,7 @@ func loginLimiterFromEnv() *limiter.Limiter {
 // budget; over-budget clients get 429 with a Retry-After hint.
 func rateLimitedLogin(h *authHandler, budget *limiter.Limiter) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		allowed, retryAfter := budget.Allow(clientKey(r))
+		allowed, retryAfter := budget.Allow(ClientKey(r))
 		if !allowed {
 			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 			httputil.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate_limited"})
@@ -75,7 +75,9 @@ func rateLimitedLogin(h *authHandler, budget *limiter.Limiter) http.Handler {
 	})
 }
 
-// clientKey returns the identity the login limiter buckets on. Behind the
+// ClientKey returns the identity a per-client limiter buckets on — the
+// login limiter and the expensive-route limiters (upload, resolve) share
+// this keying. Behind the
 // Vercel platform RemoteAddr is the shared proxy address, so keying on it
 // would put every client into one 429 bucket — a platform-wide login
 // lockout. Vercel sets X-Forwarded-For (and the equivalent
@@ -83,7 +85,7 @@ func rateLimitedLogin(h *authHandler, budget *limiter.Limiter) http.Handler {
 // client-supplied values to prevent spoofing (vercel.com/docs/headers/
 // request-headers), so those headers are preferred when present; RemoteAddr
 // remains the fallback for local runs and direct access.
-func clientKey(r *http.Request) string {
+func ClientKey(r *http.Request) string {
 	for _, header := range []string{"X-Vercel-Forwarded-For", "X-Forwarded-For"} {
 		if key := firstIP(r.Header.Get(header)); key != "" {
 			return key
