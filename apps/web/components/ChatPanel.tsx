@@ -100,9 +100,11 @@ export default function ChatPanel() {
   };
 
   return (
-    <section aria-label="Chat" data-testid="chat-panel">
+    <section aria-label="Chat" data-testid="chat-panel" aria-busy={thinking}>
       <h2>Chat</h2>
-      <div role="log" aria-label="Message list" data-testid="chat-messages">
+      {/* role=log + aria-live keeps assistive tech announcing streamed
+          replies as chunks arrive; the author span labels each turn. */}
+      <div role="log" aria-live="polite" aria-label="Message list" data-testid="chat-messages">
         {messages.map((m) => (
           <div
             key={m.id}
