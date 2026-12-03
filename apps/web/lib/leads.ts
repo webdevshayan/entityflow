@@ -52,16 +52,20 @@ export class LeadsApiError extends Error {
   }
 }
 
-export async function fetchLeads(page: number, pageSize = 10): Promise<LeadsEnvelope> {
+/** Authorization headers for tenant-scoped API calls (empty when logged out). */
+export function tenantAuthHeaders(): Record<string, string> {
   const headers: Record<string, string> = {};
   const jwt = sessionStorage.getItem(JWT_STORAGE_KEY);
   if (jwt) {
     headers['Authorization'] = `Bearer ${jwt}`;
   }
+  return headers;
+}
 
+export async function fetchLeads(page: number, pageSize = 10): Promise<LeadsEnvelope> {
   const res = await fetch(`/api/leads?page=${page}&limit=${pageSize}`, {
     method: 'GET',
-    headers,
+    headers: tenantAuthHeaders(),
   });
 
   if (!res.ok) {
