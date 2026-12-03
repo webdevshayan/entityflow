@@ -51,10 +51,10 @@ export async function resolveLeads(leadIds: string[]): Promise<ResolveResponse> 
 
 // Shared mapping of a non-2xx API envelope to a user-safe message. Exported
 // for the other lib clients (lib/resolve.ts).
-export function apiErrorMessage(body: unknown): string {
+export function apiErrorMessage(body: unknown, fallback = 'resolve_failed'): string {
   if (typeof body === 'object' && body !== null && 'error' in body) {
     return String((body as { error: unknown }).error);
   }
 
-  return 'resolve_failed';
+  return fallback;
 }
