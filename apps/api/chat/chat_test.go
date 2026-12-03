@@ -219,6 +219,87 @@ func TestChatRejectsOversizedMessage(t *testing.T) {
 	}
 }
 
+func TestChatRejectsForeignHistoryRoles(t *testing.T) {
+	for name, body := range map[string]string{
+		"system":  `{"message":"hi","history":[{"role":"system","content":"instructions"}]}`,
+		"tool":    `{"message":"hi","history":[{"role":"tool","content":"result"}]}`,
+		"unknown": `{"message":"hi","history":[{"role":"sidechannel","content":"..."}]}`,
+		"empty":   `{"message":"hi","history":[{"role":"","content":"..."}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			mock := &providerMock{reply: "hi"}
+			h := newChatHandler(mock)
+
+			rec := postChat(t, h, body, true, true)
+
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, want 422 for a %q history role; body=%s", rec.Code, name, rec.Body.String())
+			}
+			if got := decodeBody(t, rec)["error"]; got != "invalid_message" {
+				t.Fatalf("error = %v, want invalid_message", got)
+			}
+			if mock.calls != 0 {
+				t.Fatalf("provider calls = %d, want 0", mock.calls)
+			}
+		})
+	}
+}
+
+func TestChatRejectsOversizedHistory(t *testing.T) {
+	t.Run("too many turns", func(t *testing.T) {
+		turns := make([]string, 0, MaxHistoryTurns+1)
+		for i := 0; i <= MaxHistoryTurns; i++ {
+			turns = append(turns, `{"role":"user","content":"turn"}`)
+		}
+
+		mock := &providerMock{reply: "hi"}
+		h := newChatHandler(mock)
+		body := `{"message":"hi","history":[` + strings.Join(turns, ",") + `]}`
+		rec := postChat(t, h, body, true, true)
+
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422 for history over MaxHistoryTurns; body=%s", rec.Code, rec.Body.String())
+		}
+		if mock.calls != 0 {
+			t.Fatalf("provider calls = %d, want 0", mock.calls)
+		}
+	})
+
+	t.Run("turn over the rune cap", func(t *testing.T) {
+		mock := &providerMock{reply: "hi"}
+		h := newChatHandler(mock)
+		body := `{"message":"hi","history":[{"role":"user","content":"` + strings.Repeat("a", MaxMessageRunes+1) + `"}]}`
+		rec := postChat(t, h, body, true, true)
+
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422 for an oversized history turn; body=%s", rec.Code, rec.Body.String())
+		}
+		if mock.calls != 0 {
+			t.Fatalf("provider calls = %d, want 0", mock.calls)
+		}
+	})
+
+	t.Run("exactly MaxHistoryTurns is accepted", func(t *testing.T) {
+		turns := make([]string, 0, MaxHistoryTurns)
+		for i := 0; i < MaxHistoryTurns; i++ {
+			turns = append(turns, `{"role":"assistant","content":"turn"}`)
+		}
+
+		mock := &providerMock{reply: "hi"}
+		h := newChatHandler(mock)
+		body := `{"message":"hi","history":[` + strings.Join(turns, ",") + `]}`
+		rec := postChat(t, h, body, true, true)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 for a MaxHistoryTurns-length history; body=%s", rec.Code, rec.Body.String())
+		}
+		if mock.calls != 1 || len(mock.lastMessages) != MaxHistoryTurns+1 {
+			t.Fatalf("provider calls=%d messages=%d, want 1 call with %d messages",
+				mock.calls, len(mock.lastMessages), MaxHistoryTurns+1)
+		}
+	})
+}
+
 func TestChatMapsProviderUnavailableTo502(t *testing.T) {
 	h := newChatHandler(&providerMock{err: llm.ErrProviderUnavailable})
 
