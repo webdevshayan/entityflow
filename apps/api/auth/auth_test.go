@@ -2,6 +2,7 @@ package auth
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/webdevshayan/entityflow/apps/api/internal/limiter"
 )
 
 const testSecret = "test-signing-secret"
@@ -55,9 +58,11 @@ func signToken(t *testing.T, secret, subject string, expiresIn time.Duration) st
 	return signed
 }
 
-// TestAuthRegisterReturnsIDAndEmail: 201, id + email only — no plaintext and
-// no hash fields in the response body.
-func TestAuthRegisterReturnsIDAndEmail(t *testing.T) {
+// TestAuthRegisterGenericSuccess: 201 with exactly {"status":"created"} —
+// no id, no email echo, no plaintext and no hash fields. Keeping the success
+// response minimal lets the duplicate-email path below answer identically
+// (security flaw #19).
+func TestAuthRegisterGenericSuccess(t *testing.T) {
 	handler := NewAuthHandler(NewInMemoryUserStore(), testSecret)
 
 	rec := postJSON(t, handler, "/api/auth/register", `{"email":"ada@example.com","password":"correct horse battery"}`)
@@ -65,18 +70,8 @@ func TestAuthRegisterReturnsIDAndEmail(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want 201", rec.Code)
 	}
-	var body map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("response is not a JSON object: %v", err)
-	}
-	if body["id"] == "" {
-		t.Error("response is missing a user id")
-	}
-	if body["email"] != "ada@example.com" {
-		t.Errorf("email = %q, want ada@example.com", body["email"])
-	}
-	if len(body) != 2 {
-		t.Errorf("response has %d fields, want exactly id and email (no password/hash leak)", len(body))
+	if got, want := strings.TrimSpace(rec.Body.String()), `{"status":"created"}`; got != want {
+		t.Errorf("body = %q, want %q", got, want)
 	}
 	if strings.Contains(rec.Body.String(), "correct horse battery") {
 		t.Error("response leaks the plaintext password")
@@ -110,21 +105,32 @@ func TestAuthRegisterStoresBcryptHash(t *testing.T) {
 }
 
 // TestAuthRegisterDuplicateEmail: a second registration with the same email
-// is rejected with 409.
+// is INDISTINGUISHABLE from the first — same 201, same body — so an attacker
+// cannot enumerate registered addresses (security flaw #19).
 func TestAuthRegisterDuplicateEmail(t *testing.T) {
 	store := NewInMemoryUserStore()
 	seedUser(t, store, "ada@example.com", "correct horse battery")
 	handler := NewAuthHandler(store, testSecret)
 
-	rec := postJSON(t, handler, "/api/auth/register", `{"email":"ada@example.com","password":"another good password"}`)
+	recFresh := postJSON(t, handler, "/api/auth/register", `{"email":"grace@example.com","password":"another good password"}`)
+	recDup := postJSON(t, handler, "/api/auth/register", `{"email":"ada@example.com","password":"another good password"}`)
 
-	if rec.Code != http.StatusConflict {
-		t.Errorf("status = %d, want 409", rec.Code)
+	if recFresh.Code != http.StatusCreated {
+		t.Fatalf("fresh registration status = %d, want 201", recFresh.Code)
+	}
+	if recDup.Code != recFresh.Code {
+		t.Errorf("duplicate registration status = %d, want %d — enumeration leak", recDup.Code, recFresh.Code)
+	}
+	if got := strings.TrimSpace(recDup.Body.String()); got != strings.TrimSpace(recFresh.Body.String()) {
+		t.Errorf("duplicate body = %q, want identical %q — enumeration leak", got, strings.TrimSpace(recFresh.Body.String()))
+	}
+	if strings.Contains(recDup.Body.String(), "email_taken") {
+		t.Error("duplicate registration reveals email_taken — enumeration leak")
 	}
 }
 
 // TestAuthRegisterInvalidRequests: malformed or missing bodies, invalid
-// emails, and weak passwords are all 422.
+// emails, weak passwords and over-cap inputs are all 422.
 func TestAuthRegisterInvalidRequests(t *testing.T) {
 	tests := []struct {
 		name string
@@ -135,6 +141,8 @@ func TestAuthRegisterInvalidRequests(t *testing.T) {
 		{name: "missing password", body: `{"email":"ada@example.com"}`},
 		{name: "invalid email", body: `{"email":"not-an-email","password":"correct horse battery"}`},
 		{name: "short password", body: `{"email":"ada@example.com","password":"123"}`},
+		{name: "oversize password", body: `{"email":"ada@example.com","password":"` + strings.Repeat("a", 73) + `"}`},
+		{name: "oversize email", body: `{"email":"` + strings.Repeat("a", 400) + `@example.com","password":"correct horse battery"}`},
 	}
 
 	handler := NewAuthHandler(NewInMemoryUserStore(), testSecret)
@@ -245,5 +253,62 @@ func TestAuthRequireAuth(t *testing.T) {
 				t.Errorf("status = %d, want %d", rec.Code, tt.want)
 			}
 		})
+	}
+}
+
+// TestUserStoreBounded: the in-memory user store refuses to grow past
+// maxUsers — unauthenticated registration must not exhaust process memory.
+func TestUserStoreBounded(t *testing.T) {
+	store := NewInMemoryUserStore()
+
+	for i := 0; i < maxUsers; i++ {
+		email := fmt.Sprintf("user-%d@example.com", i)
+		if _, err := store.CreateUser(email, "$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdummy"); err != nil {
+			t.Fatalf("create user %d failed early: %v", i+1, err)
+		}
+	}
+
+	if _, err := store.CreateUser("one-too-many@example.com", "$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdummy"); err != ErrUserStoreFull {
+		t.Errorf("over-cap create err = %v, want ErrUserStoreFull", err)
+	}
+}
+
+// TestLoginLimiterKeysOnForwardedClientIP: the login limiter buckets on the
+// platform-forwarded client IP, not on RemoteAddr — behind Vercel every
+// request shares the proxy's RemoteAddr, so keying on it would rate limit
+// the whole platform as one client (verified against vercel.com/docs/
+// headers/request-headers: the platform overwrites the forwarded headers
+// with the client's public IP, so they are safe to bucket on).
+func TestLoginLimiterKeysOnForwardedClientIP(t *testing.T) {
+	budget := limiter.NewAt(1, time.Minute, nil)
+	handler := NewAuthHandlerWithLimiter(NewInMemoryUserStore(), testSecret, budget)
+
+	login := func(forwarded string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/login",
+			strings.NewReader(`{"email":"ada@example.com","password":"wrong password"}`))
+		if forwarded != "" {
+			req.Header.Set("X-Forwarded-For", forwarded)
+		}
+
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		return rec
+	}
+
+	if rec := login("198.51.100.7"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("first client status = %d, want 401", rec.Code)
+	}
+	// Same RemoteAddr (the httptest default), different forwarded client:
+	// its own budget, not a shared 429.
+	if rec := login("203.0.113.9"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("second client status = %d, want 401 (own budget)", rec.Code)
+	}
+	if rec := login("198.51.100.7, 10.0.0.1"); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("exhausted client status = %d, want 429 (leftmost IP buckets)", rec.Code)
+	}
+	// No forwarded header falls back to RemoteAddr — the local-run path.
+	if rec := login(""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("RemoteAddr fallback status = %d, want 401 (own budget)", rec.Code)
 	}
 }

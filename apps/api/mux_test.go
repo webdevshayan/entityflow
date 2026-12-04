@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/webdevshayan/entityflow/apps/api/auth"
+	"github.com/webdevshayan/entityflow/apps/api/internal/llm"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
 )
 
@@ -31,6 +33,14 @@ func signHS256(t *testing.T, secret, subject string) string {
 	return signed
 }
 
+// stubProvider keeps the wiring test honest without any real LLM call: the
+// protection cases below never reach the chat handler.
+type stubProvider struct{}
+
+func (stubProvider) Complete(_ context.Context, _ []llm.Message, _ string) (string, error) {
+	return "ok", nil
+}
+
 // TestAuthMiddlewareRoutes: /api/health and /api/auth/* are public; every
 // other /api route requires a valid JWT.
 func TestAuthMiddlewareRoutes(t *testing.T) {
@@ -45,7 +55,7 @@ func TestAuthMiddlewareRoutes(t *testing.T) {
 		t.Fatalf("seed user: %v", err)
 	}
 
-	handler := NewMux(store, leads.NewInMemoryStore(), nil, wiringSecret)
+	handler := NewMux(store, leads.NewInMemoryStore(), stubProvider{}, wiringSecret)
 
 	tests := []struct {
 		name   string
@@ -74,10 +84,6 @@ func TestAuthMiddlewareRoutes(t *testing.T) {
 			want: http.StatusUnauthorized,
 		},
 		{
-			name: "resolve is protected", method: http.MethodPost, target: "/api/resolve",
-			want: http.StatusUnauthorized,
-		},
-		{
 			name: "protected route rejects garbage token", method: http.MethodGet, target: "/api/leads",
 			token: "Bearer garbage", want: http.StatusUnauthorized,
 		},
@@ -88,6 +94,24 @@ func TestAuthMiddlewareRoutes(t *testing.T) {
 		{
 			name: "protected route accepts valid token", method: http.MethodGet, target: "/api/leads",
 			token: "Bearer " + signHS256(t, wiringSecret, user.ID), want: http.StatusOK,
+		},
+		{
+			name: "upload route rejects missing token", method: http.MethodPost, target: "/api/leads/upload",
+			want: http.StatusUnauthorized,
+		},
+		{
+			name: "resolve route rejects missing token", method: http.MethodPost, target: "/api/resolve",
+			want: http.StatusUnauthorized,
+		},
+		{
+			name: "chat rejects missing token", method: http.MethodPost, target: "/api/chat",
+			body: `{"message":"hello"}`,
+			want: http.StatusUnauthorized,
+		},
+		{
+			name: "chat rejects garbage token", method: http.MethodPost, target: "/api/chat",
+			body: `{"message":"hello"}`, token: "Bearer garbage",
+			want: http.StatusUnauthorized,
 		},
 	}
 
@@ -101,6 +125,57 @@ func TestAuthMiddlewareRoutes(t *testing.T) {
 			handler.ServeHTTP(rec, req)
 			if rec.Code != tt.want {
 				t.Errorf("status = %d, want %d", rec.Code, tt.want)
+			}
+		})
+	}
+}
+
+// TestExpensiveRoutesRateLimited: the CSV upload endpoint and the LLM resolve
+// endpoint are per-client rate limited — the issue #13 hardening must cover
+// the expensive routes too, not just login. The budget comes from env so the
+// test can pin it at one request per window.
+func TestExpensiveRoutesRateLimited(t *testing.T) {
+	t.Setenv("UPLOAD_RATE_LIMIT", "1")
+	t.Setenv("UPLOAD_RATE_LIMIT_WINDOW", "1m")
+	t.Setenv("RESOLVE_RATE_LIMIT", "1")
+	t.Setenv("RESOLVE_RATE_LIMIT_WINDOW", "1m")
+
+	store := auth.NewInMemoryUserStore()
+	hash, err := bcrypt.GenerateFromPassword([]byte("correct horse battery"), 10)
+	if err != nil {
+		t.Fatalf("hash password: %v", err)
+	}
+	user, err := store.CreateUser("ada@example.com", string(hash))
+	if err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+
+	handler := NewMux(store, leads.NewInMemoryStore(), stubProvider{}, wiringSecret)
+	token := "Bearer " + signHS256(t, wiringSecret, user.ID)
+
+	for _, path := range []string{"/api/resolve", "/api/leads/upload"} {
+		t.Run(path, func(t *testing.T) {
+			doPost := func() *httptest.ResponseRecorder {
+				req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("{}"))
+				req.Header.Set("Authorization", token)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("X-Forwarded-For", "203.0.113.7")
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				return rec
+			}
+
+			first := doPost()
+			if first.Code == http.StatusTooManyRequests {
+				t.Fatalf("first request to %s must be within budget, got 429", path)
+			}
+
+			second := doPost()
+			if second.Code != http.StatusTooManyRequests {
+				t.Fatalf("second request to %s must be 429 once the budget is exhausted, got %d", path, second.Code)
+			}
+			if second.Header().Get("Retry-After") == "" {
+				t.Fatal("the 429 response must carry a Retry-After hint")
 			}
 		})
 	}

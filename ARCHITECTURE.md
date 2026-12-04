@@ -102,3 +102,63 @@ Pyramid: fast table-driven Go unit tests and Vitest/RTL component tests at the b
 ## 11. Deployment & environments
 
 GitHub Actions on push to `main`: lint + test both apps, then `vercel build/deploy --prod` using `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`. PRs get Vercel preview deployments. Runtime secrets (`DATABASE_URL`, `JWT_SECRET`) are configured in Vercel environment variables, never committed; the local path is `.env` (gitignored) seeded from `.env.example`.
+
+## 12. Multi-provider BYOK (provider registry)
+
+Until now every LLM call spoke one dialect: OpenAI-compatible chat completions (`internal/llm.HTTPClient`, model hardcoded to `gpt-4o-mini`). The next increment makes the provider a per-request choice — still zero stored credentials, no new environment variables, no change to the error taxonomy.
+
+### 12.1 Request contract (headers on every AI route)
+
+| Header | Purpose | Values |
+| --- | --- | --- |
+| `X-LLM-API-Key` | the user's key for the chosen provider | required (unchanged) |
+| `X-LLM-Provider` | which adapter to use | `openai` (default — backward compatible) · `google` · `openrouter` |
+| `X-LLM-Model` | optional model override | e.g. `gemini-1.5-flash`, `anthropic/claude-3.5-sonnet` |
+| `X-LLM-Base-URL` | optional, honored by `openai` only | any OpenAI-compatible gateway (Ollama, vLLM, Groq, Together); SSRF-guarded |
+
+Missing key → `401 byok_key_required` (unchanged). Unknown provider id → `400 unsupported_provider`, resolved before any provider call is made.
+
+### 12.2 Registry & adapters
+
+```go
+// internal/llm — one interface, three adapters, resolved per request.
+type Request struct {
+    Messages []Message
+    Model    string // empty → adapter default
+    BaseURL  string // honored only by the openai adapter
+}
+
+type Client interface {
+    Complete(ctx context.Context, req Request, apiKey string) (string, error)
+}
+```
+
+| Adapter | Wire | Auth | Default model |
+| --- | --- | --- | --- |
+| `openai` | OpenAI chat completions, `POST {base}/chat/completions` | `Authorization: Bearer` | `gpt-4o-mini` |
+| `google` | `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` | `x-goog-api-key` | `gemini-1.5-flash` |
+| `openrouter` | OpenAI chat completions, `POST https://openrouter.ai/api/v1/chat/completions` | `Authorization: Bearer` | `openai/gpt-4o-mini` |
+
+Translation rules:
+
+- `google` maps canonical messages to `contents` (`user` → `user`, `assistant` → `model`) plus `systemInstruction` for the system role; replies concatenate `candidates[0].content.parts[*].text`.
+- `openrouter` is OpenAI wire with namespaced model ids (`vendor/model`) passed through verbatim.
+- Everything above the registry stays provider-agnostic: chat and resolve handlers never see a wire format.
+
+### 12.3 Error taxonomy (unchanged, per adapter)
+
+Transport failure, timeout, provider 5xx and unparsable replies → `ErrProviderUnavailable` → `502 provider_unavailable`; provider 401/403 → `ErrKeyRejected` → `402 byok_key_rejected` with the provider message passed through `Redact`. The existing `mapProviderError` keeps working for every adapter.
+
+### 12.4 Security invariants (now enforced per adapter)
+
+1. Keys stay per-request and in-memory; never persisted, never logged. Redaction wraps every adapter.
+2. No new environment variables — provider selection is request-scoped, so the CI grep-guard (`LLM_*` / `OPENAI_*` ban) stays clean.
+3. `X-LLM-Base-URL` is SSRF-guarded: honored only for provider `openai`; `https` required except `http://localhost*` / `http://127.0.0.1*`; internal IP ranges rejected with `400`.
+4. Adapter tests run against `httptest` fixtures only — deterministic, offline, zero cost.
+5. `resolve/provider.go` folds into the registry so key handling lives in exactly one package (removing the duplication flagged in the `internal/llm` package docs).
+
+### 12.5 Web changes
+
+- BYOK settings gains a provider select (OpenAI-compatible | Google Gemini | OpenRouter) plus optional model and custom-endpoint fields.
+- Storage migrates `ef.llm.key` → `ef.llm.settings` (`{provider, key, model?, baseUrl?}`) with a legacy-shape read fallback; the key never re-renders into the DOM after save.
+- `lib/ai.ts` `aiHeaders()` attaches `X-LLM-Provider` + `X-LLM-API-Key`, and `X-LLM-Model` / `X-LLM-Base-URL` when set.
