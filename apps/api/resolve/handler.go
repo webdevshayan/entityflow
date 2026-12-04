@@ -22,19 +22,39 @@ const maxBodyBytes = 1 << 20
 
 // resolveHandler carries the dependencies shared by the resolve endpoints.
 type resolveHandler struct {
-	store    leads.Store
-	provider Provider
-	logger   *log.Logger
+	store       leads.Store
+	provider    Provider
+	logger      *log.Logger
+	suggestions SuggestionsStore
 }
 
-// NewHandler mounts POST /api/resolve. It must sit behind auth.RequireAuth:
-// the handler reads the verified JWT sub as the tenant. The BYOK key comes
+// suggestionPayload is the review UI's view of one suggestion (issue #39):
+// the shape lib/resolve.ts consumes.
+type suggestionPayload struct {
+	ID         string           `json:"id"`
+	Name       string           `json:"name"`
+	Confidence float64          `json:"confidence"`
+	Leads      []SuggestionLead `json:"leads"`
+}
+
+// NewHandler mounts POST /api/resolve plus the suggestions review surface
+// (issue #39): GET /api/resolve/suggestions and the per-suggestion
+// merge/dismiss transitions. Everything must sit behind auth.RequireAuth:
+// the handlers read the verified JWT sub as the tenant. The BYOK key comes
 // from X-LLM-API-Key per request and is never persisted.
 func NewHandler(store leads.Store, provider Provider, logger *log.Logger) http.Handler {
-	h := &resolveHandler{store: store, provider: provider, logger: logger}
+	h := &resolveHandler{
+		store:       store,
+		provider:    provider,
+		logger:      logger,
+		suggestions: NewInMemorySuggestionsStore(),
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/resolve", h.handleResolve)
+	mux.HandleFunc("GET /api/resolve/suggestions", h.handleListSuggestions)
+	mux.HandleFunc("POST /api/resolve/suggestions/{id}/merge", h.handleMergeSuggestion)
+	mux.HandleFunc("POST /api/resolve/suggestions/{id}/dismiss", h.handleDismissSuggestion)
 
 	return mux
 }
@@ -89,7 +109,111 @@ func (h *resolveHandler) handleResolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The pipeline's outcome survives the request as tenant-scoped
+	// suggestions for the review UI (issue #39).
+	h.rememberSuggestions(tenant, entities, seeded)
+
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"entities": entities})
+}
+
+// rememberSuggestions persists the cluster output. Names come from the
+// seeded leads; unknown or foreign ids were dropped before clustering, so
+// every reference resolves.
+func (h *resolveHandler) rememberSuggestions(tenant string, entities []entity, seeded []leads.Lead) {
+	names := make(map[string]string, len(seeded))
+	for _, lead := range seeded {
+		names[lead.ID] = lead.Name
+	}
+
+	suggestions := make([]Suggestion, 0, len(entities))
+	for _, e := range entities {
+		refs := make([]SuggestionLead, 0, len(e.LeadIDs))
+		for _, id := range e.LeadIDs {
+			refs = append(refs, SuggestionLead{ID: id, Name: names[id]})
+		}
+		suggestions = append(suggestions, Suggestion{
+			ID:         e.ID,
+			Name:       e.Name,
+			Confidence: e.Confidence,
+			Leads:      refs,
+		})
+	}
+	h.suggestions.Save(tenant, suggestions)
+}
+
+// handleListSuggestions serves the tenant's pending suggestions, in the
+// shape lib/resolve.ts consumes.
+func (h *resolveHandler) handleListSuggestions(w http.ResponseWriter, r *http.Request) {
+	tenant := auth.Subject(r.Context())
+	pending := h.suggestions.ListPending(tenant)
+
+	payload := make([]suggestionPayload, 0, len(pending))
+	for _, sug := range pending {
+		payload = append(payload, suggestionPayload{
+			ID:         sug.ID,
+			Name:       sug.Name,
+			Confidence: sug.Confidence,
+			Leads:      sug.Leads,
+		})
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"suggestions": payload})
+}
+
+// pendingSuggestion resolves the {id} path value against the caller's
+// tenant and answers 404/409 for the failure modes, so both action
+// handlers share one lookup.
+func (h *resolveHandler) pendingSuggestion(w http.ResponseWriter, r *http.Request) (Suggestion, bool) {
+	tenant := auth.Subject(r.Context())
+	id := r.PathValue("id")
+
+	sug, err := h.suggestions.Get(tenant, id)
+	if err != nil {
+		httputil.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
+		return Suggestion{}, false
+	}
+	if sug.Status != statusPending {
+		httputil.WriteJSON(w, http.StatusConflict, map[string]string{"error": "already_reviewed"})
+		return Suggestion{}, false
+	}
+
+	return sug, true
+}
+
+// handleMergeSuggestion applies the dedup: the canonical (first) lead is
+// kept, the cluster's duplicates are deleted, and the suggestion retires.
+func (h *resolveHandler) handleMergeSuggestion(w http.ResponseWriter, r *http.Request) {
+	sug, ok := h.pendingSuggestion(w, r)
+	if !ok {
+		return
+	}
+	tenant := auth.Subject(r.Context())
+
+	for _, ref := range sug.Leads[1:] {
+		_ = h.store.Delete(tenant, ref.ID)
+	}
+	if err := h.suggestions.SetStatus(tenant, sug.ID, statusMerged); err != nil {
+		httputil.WriteJSON(w, http.StatusConflict, map[string]string{"error": "already_reviewed"})
+		return
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "merged"})
+}
+
+// handleDismissSuggestion retires the suggestion without touching leads —
+// a pure review decision.
+func (h *resolveHandler) handleDismissSuggestion(w http.ResponseWriter, r *http.Request) {
+	sug, ok := h.pendingSuggestion(w, r)
+	if !ok {
+		return
+	}
+	tenant := auth.Subject(r.Context())
+
+	if err := h.suggestions.SetStatus(tenant, sug.ID, statusDismissed); err != nil {
+		httputil.WriteJSON(w, http.StatusConflict, map[string]string{"error": "already_reviewed"})
+		return
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "dismissed"})
 }
 
 // writeProviderError maps provider failures to their envelopes. Every
