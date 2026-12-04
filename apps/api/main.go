@@ -13,19 +13,26 @@ import (
 	"time"
 
 	"github.com/webdevshayan/entityflow/apps/api/auth"
+	"github.com/webdevshayan/entityflow/apps/api/chat"
+	"github.com/webdevshayan/entityflow/apps/api/internal/httputil"
+	"github.com/webdevshayan/entityflow/apps/api/internal/limiter"
+	"github.com/webdevshayan/entityflow/apps/api/internal/llm"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
+	"github.com/webdevshayan/entityflow/apps/api/leads/upload"
 	"github.com/webdevshayan/entityflow/apps/api/resolve"
 )
 
 // NewMux wires every API route in one place so routing stays flat and easy
 // to audit. Public: /api/health and /api/auth/*; every other /api route is
 // wrapped in auth.RequireAuth — new protected routes must follow the pattern.
-// A nil resolveProvider falls back to the environment-configured default so
-// tests can wire the mux without a reachable LLM gateway.
-func NewMux(store auth.UserStore, leadsStore leads.Store, resolveProvider resolve.Provider, secret string) http.Handler {
+func NewMux(store auth.UserStore, leadsStore leads.Store, chatProvider llm.Client, secret string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", HealthHandler)
 	mux.Handle("/api/auth/", auth.NewAuthHandler(store, secret))
+
+	// Issue #11: BYOK chat — the user's key rides the X-LLM-API-Key header
+	// and reaches the shared llm client in memory only.
+	mux.Handle("/api/chat", auth.RequireAuth(secret)(chat.NewHandler(chatProvider)))
 
 	// One composed handler for both the exact path (create/list) and the
 	// {id} subtree (get/patch/delete); the leads mux routes by method.
@@ -33,15 +40,99 @@ func NewMux(store auth.UserStore, leadsStore leads.Store, resolveProvider resolv
 	mux.Handle("/api/leads", leadsAPI)
 	mux.Handle("/api/leads/", leadsAPI)
 
-	// Entity resolution (#8): the user's LLM key rides the X-LLM-API-Key
-	// header per request and is redacted from every log and error body.
-	if resolveProvider == nil {
-		resolveProvider = resolveProviderFromEnv()
-	}
-	resolveAPI := auth.RequireAuth(secret)(resolve.NewHandler(leadsStore, resolveProvider))
-	mux.Handle("POST /api/resolve", resolveAPI)
+	// CSV bulk import; the exact-with-method pattern outranks the
+	// /api/leads/ subtree above.
+	mux.Handle("/api/leads/upload", auth.RequireAuth(secret)(rateLimited(uploadLimiterFromEnv(), upload.NewHandler(leadsStore))))
 
-	return mux
+	// LLM entity resolution: the provider client talks to any
+	// OpenAI-compatible backend (LLM_BASE_URL / LLM_MODEL) with the user's
+	// own BYOK key forwarded per request on X-LLM-API-Key.
+	provider := resolve.NewHTTPProvider(
+		envOrDefault("LLM_BASE_URL", "https://api.openai.com/v1"),
+		envOrDefault("LLM_MODEL", "gpt-4o-mini"),
+		15*time.Second,
+	)
+	mux.Handle("/api/resolve", auth.RequireAuth(secret)(rateLimited(resolveLimiterFromEnv(), resolve.NewHandler(leadsStore, provider, log.Default()))))
+
+	// Security headers ride on every response (issue #13).
+	return securityHeaders(mux)
+}
+
+// envOrDefault reads an env var, falling back when unset or blank.
+func envOrDefault(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+
+	return fallback
+}
+
+// Server timeout budget — all of the server's deadlines in one place.
+// Chat requests legitimately spend up to readTimeout streaming a request
+// body plus llm.DefaultTimeout waiting on the provider before the first
+// response byte is written, and http.Server measures WriteTimeout from
+// the end of the header read. A write deadline below that worst case
+// kills perfectly valid chat replies mid-response, turning a
+// slow-but-successful provider call into a dropped connection.
+// WriteTimeout therefore sums the worst case plus slack; IdleTimeout
+// still reaps idle keep-alives and ReadHeaderTimeout still bounds
+// slowloris header dribble.
+const (
+	readHeaderTimeout = 5 * time.Second
+	readTimeout       = 10 * time.Second
+	writeTimeout      = readTimeout + llm.DefaultTimeout + 5*time.Second
+	idleTimeout       = 60 * time.Second
+)
+
+// rateLimited gates a handler on a per-client fixed-window budget — the
+// same semantics as the login limiter, applied to the expensive routes:
+// CSV upload re-parses large bodies and resolve spends the caller's paid
+// LLM quota per request. Auth wraps outside the limiter, so unauthorized
+// requests never burn budget; over-budget clients get 429 + Retry-After.
+func rateLimited(budget *limiter.Limiter, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		allowed, retryAfter := budget.Allow(auth.ClientKey(r))
+		if !allowed {
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+			httputil.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate_limited"})
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+// uploadLimiterFromEnv reads the upload budget from the environment,
+// falling back to 30 imports per minute per client.
+func uploadLimiterFromEnv() *limiter.Limiter {
+	return limiterFromEnv("UPLOAD_RATE_LIMIT", "UPLOAD_RATE_LIMIT_WINDOW", 30)
+}
+
+// resolveLimiterFromEnv reads the resolve budget from the environment,
+// falling back to 10 resolutions per minute per client — each one fans out
+// to paid LLM calls.
+func resolveLimiterFromEnv() *limiter.Limiter {
+	return limiterFromEnv("RESOLVE_RATE_LIMIT", "RESOLVE_RATE_LIMIT_WINDOW", 10)
+}
+
+// limiterFromEnv builds a fixed-window limiter from threshold/window env
+// vars with a fallback default, mirroring the auth limiter's config style.
+func limiterFromEnv(limitEnv, windowEnv string, fallback int) *limiter.Limiter {
+	limit := fallback
+	if v := os.Getenv(limitEnv); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			limit = n
+		}
+	}
+
+	window := time.Minute
+	if v := os.Getenv(windowEnv); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			window = d
+		}
+	}
+
+	return limiter.New(limit, window)
 }
 
 // portFromEnv returns the listen port from PORT, falling back to 8080 for
@@ -53,6 +144,17 @@ func portFromEnv(raw string) int {
 	}
 
 	return n
+}
+
+// chatEndpoint returns CHAT_LLM_URL, falling back to the shared OpenAI-
+// compatible default. Only the endpoint URL is infrastructure config — the
+// user's LLM key itself never comes from the environment (BYOK grep-guard).
+func chatEndpoint() string {
+	if endpoint := os.Getenv("CHAT_LLM_URL"); endpoint != "" {
+		return endpoint
+	}
+
+	return llm.DefaultEndpoint
 }
 
 // serverSecret returns JWT_SECRET, or an ephemeral random secret so `go run .`
@@ -72,30 +174,16 @@ func serverSecret() string {
 	return hex.EncodeToString(buf)
 }
 
-// resolveProviderFromEnv builds the production LLM provider for entity
-// resolution. Only the endpoint URL is infrastructure configuration (see
-// .env.example); the user's API key itself never comes from the environment
-// — it rides the X-LLM-API-Key header per request, which is exactly what the
-// BYOK grep-guard in scripts/validate-config.sh protects.
-func resolveProviderFromEnv() resolve.Provider {
-	endpoint := os.Getenv("RESOLVE_LLM_URL")
-	if endpoint == "" {
-		endpoint = resolve.DefaultLLMURL
-	}
-
-	return resolve.NewHTTPProvider(endpoint, resolve.ProviderTimeout)
-}
-
 func main() {
 	port := portFromEnv(os.Getenv("PORT"))
 
 	srv := &http.Server{
 		Addr:              ":" + strconv.Itoa(port),
-		Handler:           NewMux(auth.NewInMemoryUserStore(), leads.NewInMemoryStore(), resolveProviderFromEnv(), serverSecret()),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      15 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		Handler:           NewMux(auth.NewInMemoryUserStore(), leads.NewInMemoryStore(), llm.NewHTTPClient(chatEndpoint(), llm.DefaultTimeout), serverSecret()),
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
 	}
 
 	// No port in the log line: PORT is env-derived and gosec's log-injection

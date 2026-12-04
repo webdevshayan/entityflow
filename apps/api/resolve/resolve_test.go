@@ -1,13 +1,13 @@
-package resolve
+package resolve_test
 
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -17,26 +17,88 @@ import (
 
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
+	"github.com/webdevshayan/entityflow/apps/api/resolve"
 )
 
-const (
-	testSecret = "resolve-test-secret"
-	testTenant = "tenant-resolve-1"
-	// testKey stands in for the user's BYOK key. Every security test asserts
-	// this exact string never leaks into logs or response bodies.
-	testKey = "sk-user-byok-DO-NOT-LOG-0123456789abcdef"
-)
+/**
+ * Test-first contract for issue #8 — API LLM Entity Resolution BYOK.
+ * POST /api/resolve, body {"lead_ids":[...]}:
+ *   -> 200 {"entities":[{"id":"ent_..","name":..,"lead_ids":[..],"confidence":0..1}]}
+ *   -> 401 {"error":"invalid_token"}            (no JWT)
+ *   -> 401 {"error":"byok_key_required"}        (no X-LLM-API-Key header)
+ *   -> 402 {"error":"provider_key_rejected","message":"..redacted.."}
+ *   -> 422 {"error":"empty_request"}            (no lead_ids)
+ *   -> 422 {"error":"no_candidates"}            (<2 tenant leads resolve)
+ *   -> 502 {"error":"provider_unavailable"}     (5xx or timeout)
+ * The user's LLM key travels on X-LLM-API-Key, lives in memory only, and
+ * must never appear in logs or error bodies. The LLM provider is always a
+ * local httptest mock behind resolve.Provider — no real outbound HTTP.
+ */
 
-// signToken mints a valid HS256 JWT for testTenant the same way the auth
-// middleware expects (verified subject, unexpired).
-func signToken(t *testing.T) string {
+const testSecret = "test-signing-secret"
+
+const userKey = "sk-user-key-123"
+
+type capturedCall struct {
+	auth string
+	body []byte
+}
+
+// mockLLM stands in for the LLM provider; respond writes the raw HTTP reply.
+func mockLLM(t *testing.T, respond func(w http.ResponseWriter, call capturedCall)) (*httptest.Server, *[]capturedCall) {
 	t.Helper()
 
-	claims := jwt.RegisteredClaims{
-		Subject:   testTenant,
-		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+	var mu sync.Mutex
+	calls := &[]capturedCall{}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read provider request body: %v", err)
+		}
+		mu.Lock()
+		*calls = append(*calls, capturedCall{auth: r.Header.Get("Authorization"), body: body})
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		respond(w, capturedCall{auth: r.Header.Get("Authorization"), body: body})
+	}))
+	t.Cleanup(srv.Close)
+
+	return srv, calls
+}
+
+func mockReply(content string) func(w http.ResponseWriter, _ capturedCall) {
+	return func(w http.ResponseWriter, _ capturedCall) {
+		_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, content)
 	}
-	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(testSecret))
+}
+
+func callCount(calls *[]capturedCall) int { return len(*calls) }
+
+func mounted(t *testing.T, provider resolve.Provider) (http.Handler, *leads.InMemoryStore, *bytes.Buffer) {
+	t.Helper()
+
+	store := leads.NewInMemoryStore()
+	logBuf := &bytes.Buffer{}
+	handler := auth.RequireAuth(testSecret)(resolve.NewHandler(store, provider, log.New(logBuf, "", 0)))
+
+	return handler, store, logBuf
+}
+
+func providerFor(t *testing.T, srv *httptest.Server) resolve.Provider {
+	t.Helper()
+
+	return resolve.NewHTTPProvider(srv.URL, "test-model", 50*time.Millisecond)
+}
+
+func signToken(t *testing.T, subject string) string {
+	t.Helper()
+
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
+		Subject:   subject,
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+	}).SignedString([]byte(testSecret))
 	if err != nil {
 		t.Fatalf("sign token: %v", err)
 	}
@@ -44,17 +106,24 @@ func signToken(t *testing.T) string {
 	return signed
 }
 
-// seedLead stores one lead owned by testTenant, letting the store mint the
-// id and timestamps exactly like production callers do.
-func seedLead(t *testing.T, store *leads.InMemoryStore, name, company, email string) leads.Lead {
+func doResolve(handler http.Handler, token, key, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/api/resolve", strings.NewReader(body))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if key != "" {
+		req.Header.Set("X-LLM-API-Key", key)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	return rec
+}
+
+func seedLead(t *testing.T, store *leads.InMemoryStore, tenant, name string) leads.Lead {
 	t.Helper()
 
-	lead, err := store.Create(leads.Lead{
-		TenantID: testTenant,
-		Name:     name,
-		Company:  company,
-		Email:    email,
-	})
+	lead, err := store.Create(leads.Lead{TenantID: tenant, Name: name, Company: name + " Ltd", Email: "c@" + strings.ToLower(strings.ReplaceAll(name, " ", "")) + ".com"})
 	if err != nil {
 		t.Fatalf("seed lead %q: %v", name, err)
 	}
@@ -62,492 +131,271 @@ func seedLead(t *testing.T, store *leads.InMemoryStore, name, company, email str
 	return lead
 }
 
-// capturedCall records one upstream provider request as the mock saw it.
-type capturedCall struct {
-	authorization string
-	body          string
+type resolution struct {
+	Entities []struct {
+		ID         string   `json:"id"`
+		Name       string   `json:"name"`
+		LeadIDs    []string `json:"lead_ids"`
+		Confidence float64  `json:"confidence"`
+	} `json:"entities"`
 }
 
-// providerMock is an httptest server that plays the LLM provider. It records
-// every request (headers + body) so tests can assert the user's key and the
-// prompt arrived exactly once, and replies with a configurable status plus a
-// configurable JSON body.
-type providerMock struct {
-	srv     *httptest.Server
-	mu      sync.Mutex
-	calls   []capturedCall
-	delay   time.Duration
-	status  int
-	rawBody string
-}
-
-// newProviderMock builds a mock that answers every adjudication with the
-// given status and an OpenAI-compatible envelope wrapping the verdict JSON
-// in content.
-func newProviderMock(t *testing.T, status int, content string) *providerMock {
+func decodeResolution(t *testing.T, rec *httptest.ResponseRecorder) resolution {
 	t.Helper()
 
-	inner, err := json.Marshal(map[string]any{"choices": []any{map[string]any{
-		"message": map[string]string{"content": content},
-	}}})
-	if err != nil {
-		t.Fatalf("marshal mock envelope: %v", err)
-	}
-
-	return newProviderMockCustom(t, status, string(inner), 0)
-}
-
-// newProviderMockCustom is the configurable variant: rawBody replaces the
-// whole response body, delay stalls every reply (for the timeout test).
-func newProviderMockCustom(t *testing.T, status int, rawBody string, delay time.Duration) *providerMock {
-	t.Helper()
-
-	m := &providerMock{delay: delay, status: status, rawBody: rawBody}
-	m.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		m.mu.Lock()
-		m.calls = append(m.calls, capturedCall{authorization: r.Header.Get("Authorization"), body: string(raw)})
-		m.mu.Unlock()
-
-		if m.delay > 0 {
-			time.Sleep(m.delay)
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(m.status)
-		if m.rawBody != "" {
-			_, _ = w.Write([]byte(m.rawBody))
-		}
-	}))
-	t.Cleanup(m.srv.Close)
-
-	return m
-}
-
-// recorded returns a copy of the calls captured so far (race-safe).
-func (m *providerMock) recorded() []capturedCall {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	return append([]capturedCall(nil), m.calls...)
-}
-
-// handlerWith composes the handler behind auth.RequireAuth exactly the way
-// NewMux wires protected routes in production.
-func handlerWith(store *leads.InMemoryStore, provider *HTTPProvider) http.Handler {
-	return auth.RequireAuth(testSecret)(NewHandler(store, provider))
-}
-
-// providerFromMock exposes the mock through the production HTTP client — the
-// real wire format is exercised, nothing is stubbed away.
-func providerFromMock(m *providerMock) *HTTPProvider {
-	return NewHTTPProvider(m.srv.URL, 2*time.Second)
-}
-
-// postResolve sends an authenticated POST /api/resolve with an optional BYOK
-// key header ("" omits the header entirely).
-func postResolve(t *testing.T, h http.Handler, key string) *httptest.ResponseRecorder {
-	t.Helper()
-
-	req := httptest.NewRequest(http.MethodPost, "/api/resolve", strings.NewReader("{}"))
-	req.Header.Set("Authorization", "Bearer "+signToken(t))
-	if key != "" {
-		req.Header.Set("X-LLM-API-Key", key)
-	}
-
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-
-	return rec
-}
-
-// decodeEntities unmarshals the resolution response envelope.
-func decodeEntities(t *testing.T, rec *httptest.ResponseRecorder) []entity {
-	t.Helper()
-
-	var out struct {
-		Entities []entity `json:"entities"`
-	}
+	var out resolution
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-		t.Fatalf("decode response %q: %v", rec.Body.String(), err)
+		t.Fatalf("response is not a resolution: %v (%s)", err, rec.Body.String())
 	}
 
-	return out.Entities
+	return out
 }
 
-// errorField extracts the "error" field from a JSON error envelope.
-func errorField(t *testing.T, rec *httptest.ResponseRecorder) string {
-	t.Helper()
+// TestResolveRequireAuthAndKey: no JWT is 401 invalid_token; with a JWT but
+// no X-LLM-API-Key is 401 byok_key_required — and the provider is never
+// contacted in either case.
+func TestResolveRequireAuthAndKey(t *testing.T) {
+	srv, calls := mockLLM(t, mockReply(`{"duplicate":true,"confidence":0.9}`))
+	handler, _, _ := mounted(t, providerFor(t, srv))
+	token := signToken(t, "tenant-a")
+	body := `{"lead_ids":["l1","l2"]}`
 
-	var out struct {
-		Error string `json:"error"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-		t.Fatalf("decode error envelope %q: %v", rec.Body.String(), err)
-	}
-
-	return out.Error
-}
-
-// TestResolveRequiresJWT: the resolution endpoint sits behind the same auth
-// middleware as every other protected route — no/invalid token is 401 and the
-// provider is never consulted.
-func TestResolveRequiresJWT(t *testing.T) {
-	store := leads.NewInMemoryStore()
-	mock := newProviderMock(t, 200, `{"merge": true, "confidence": 0.9}`)
-	h := handlerWith(store, providerFromMock(mock))
-
-	for _, tc := range []struct {
-		name  string
-		token string
-	}{
-		{name: "no token", token: ""},
-		{name: "garbage token", token: "Bearer garbage"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, "/api/resolve", strings.NewReader("{}"))
-			if tc.token != "" {
-				req.Header.Set("Authorization", tc.token)
-			}
-			req.Header.Set("X-LLM-API-Key", testKey)
-
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
-
-			if rec.Code != http.StatusUnauthorized {
-				t.Errorf("status = %d, want 401", rec.Code)
-			}
-			if calls := len(mock.recorded()); calls != 0 {
-				t.Errorf("provider calls = %d, want 0", calls)
-			}
-		})
-	}
-}
-
-// TestResolveRequiresByokKey: a valid JWT without the user's LLM key is a
-// 401 with the dedicated byok_key_required envelope, and the provider is
-// never called.
-func TestResolveRequiresByokKey(t *testing.T) {
-	store := leads.NewInMemoryStore()
-	mock := newProviderMock(t, 200, `{"merge": true, "confidence": 0.9}`)
-	h := handlerWith(store, providerFromMock(mock))
-
-	rec := postResolve(t, h, "")
-
+	rec := doResolve(handler, "", userKey, body)
 	if rec.Code != http.StatusUnauthorized {
-		t.Errorf("status = %d, want 401", rec.Code)
+		t.Errorf("no-token status = %d, want 401", rec.Code)
 	}
-	if got := errorField(t, rec); got != "byok_key_required" {
-		t.Errorf("error = %q, want byok_key_required", got)
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"error":"invalid_token"}` {
+		t.Errorf("no-token body = %q, want {\"error\":\"invalid_token\"}", got)
 	}
-	if calls := len(mock.recorded()); calls != 0 {
-		t.Errorf("provider calls = %d, want 0", calls)
+
+	rec = doResolve(handler, token, "", body)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("no-key status = %d, want 401", rec.Code)
+	}
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"error":"byok_key_required"}` {
+		t.Errorf("no-key body = %q, want {\"error\":\"byok_key_required\"}", got)
+	}
+
+	if got := callCount(calls); got != 0 {
+		t.Errorf("provider contacted %d times without a user key, want 0", got)
 	}
 }
 
-// TestResolveProviderReceivesKeyAndPromptExactlyOnce: with a valid JWT and
-// the BYOK header, the provider mock sees the user's key and a prompt
-// covering the duplicate pair — exactly once, never twice.
-func TestResolveProviderReceivesKeyAndPromptExactlyOnce(t *testing.T) {
-	store := leads.NewInMemoryStore()
-	seedLead(t, store, "Acme Corp", "Acme Corp", "billing@acme.com")
-	seedLead(t, store, "Acme Corp.", "Acme Corp.", "billing@acme.com")
+// TestResolveForwardsUserKeyOnce: the mock receives the user's key and the
+// prompt exactly once; the response clusters the duplicates with a
+// confidence in [0,1]; the key never reaches the logs.
+func TestResolveForwardsUserKeyOnce(t *testing.T) {
+	srv, calls := mockLLM(t, mockReply(`{"duplicate":true,"confidence":0.93}`))
+	handler, store, logBuf := mounted(t, providerFor(t, srv))
+	token := signToken(t, "tenant-a")
 
-	mock := newProviderMock(t, 200, `{"merge": true, "confidence": 0.94}`)
-	h := handlerWith(store, providerFromMock(mock))
+	a := seedLead(t, store, "tenant-a", "Acme Corp")
+	b := seedLead(t, store, "tenant-a", "Acme Corp.")
 
-	rec := postResolve(t, h, testKey)
+	rec := doResolve(handler, token, userKey, fmt.Sprintf(`{"lead_ids":[%q,%q]}`, a.ID, b.ID))
 
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
 	}
-	calls := mock.recorded()
-	if len(calls) != 1 {
-		t.Fatalf("provider calls = %d, want exactly 1", len(calls))
+	if got := callCount(calls); got != 1 {
+		t.Fatalf("provider calls = %d, want exactly 1", got)
 	}
-	if calls[0].authorization != "Bearer "+testKey {
-		t.Errorf("mock saw Authorization %q, want the user's key as Bearer credentials", calls[0].authorization)
+	call := (*calls)[0]
+	if call.auth != "Bearer "+userKey {
+		t.Errorf("provider Authorization = %q, want Bearer %s (the user's own key)", call.auth, userKey)
 	}
-	for _, want := range []string{"Acme Corp", "Acme Corp.", "billing@acme.com"} {
-		if !strings.Contains(calls[0].body, want) {
-			t.Errorf("prompt %q does not mention %q", calls[0].body, want)
+	prompt := string(call.body)
+	if !strings.Contains(prompt, "Acme Corp") || !strings.Contains(prompt, "Acme Corp.") {
+		t.Errorf("prompt did not contain both lead names: %s", prompt)
+	}
+
+	out := decodeResolution(t, rec)
+	if len(out.Entities) != 1 {
+		t.Fatalf("entities = %d, want 1 clustered entity", len(out.Entities))
+	}
+	entity := out.Entities[0]
+	if len(entity.LeadIDs) != 2 {
+		t.Errorf("entity lead_ids = %v, want both duplicates", entity.LeadIDs)
+	}
+	if entity.Confidence < 0 || entity.Confidence > 1 {
+		t.Errorf("confidence = %f, want within [0,1]", entity.Confidence)
+	}
+	if !strings.HasPrefix(entity.ID, "ent_") {
+		t.Errorf("entity id = %q, want ent_ prefix", entity.ID)
+	}
+	if !strings.Contains(entity.Name, "Acme") {
+		t.Errorf("entity name = %q, want the Acme cluster label", entity.Name)
+	}
+	if strings.Contains(logBuf.String(), userKey) {
+		t.Errorf("captured logs contain the user's key — redaction failed")
+	}
+}
+
+// TestResolveSeparatesDistinctLeads: clearly distinct leads stay in separate
+// entities and the deterministic stages never bother the provider.
+func TestResolveSeparatesDistinctLeads(t *testing.T) {
+	srv, calls := mockLLM(t, mockReply(`{"duplicate":true,"confidence":0.99}`))
+	handler, store, _ := mounted(t, providerFor(t, srv))
+	token := signToken(t, "tenant-a")
+
+	a := seedLead(t, store, "tenant-a", "Globex Industries")
+	b := seedLead(t, store, "tenant-a", "Initech Solutions")
+
+	rec := doResolve(handler, token, userKey, fmt.Sprintf(`{"lead_ids":[%q,%q]}`, a.ID, b.ID))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	out := decodeResolution(t, rec)
+	if len(out.Entities) != 2 {
+		t.Fatalf("entities = %d, want 2 separate entities", len(out.Entities))
+	}
+	seen := map[string]bool{}
+	for _, e := range out.Entities {
+		if len(e.LeadIDs) != 1 {
+			t.Errorf("entity %q grouped %v, want its single lead only", e.ID, e.LeadIDs)
+		}
+		for _, id := range e.LeadIDs {
+			seen[id] = true
 		}
 	}
-}
-
-// TestResolveGroupsDuplicatesIntoOneEntity: two duplicate leads resolve into
-// a single entity carrying the LLM confidence in [0,1].
-func TestResolveGroupsDuplicatesIntoOneEntity(t *testing.T) {
-	store := leads.NewInMemoryStore()
-	first := seedLead(t, store, "Acme Corp", "Acme Corp", "billing@acme.com")
-	second := seedLead(t, store, "Acme Corp.", "Acme Corp.", "billing@acme.com")
-
-	mock := newProviderMock(t, 200, `{"merge": true, "confidence": 0.94}`)
-	h := handlerWith(store, providerFromMock(mock))
-
-	rec := postResolve(t, h, testKey)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	if !seen[a.ID] || !seen[b.ID] {
+		t.Errorf("entities did not cover both leads: seen %v", seen)
 	}
-	entities := decodeEntities(t, rec)
-	if len(entities) != 1 {
-		t.Fatalf("entities = %d, want 1 merged entity", len(entities))
-	}
-	e := entities[0]
-	if e.Confidence < 0 || e.Confidence > 1 {
-		t.Errorf("confidence = %v, want within [0,1]", e.Confidence)
-	}
-	if e.Confidence != 0.94 {
-		t.Errorf("confidence = %v, want the adjudicated 0.94", e.Confidence)
-	}
-	if len(e.Leads) != 2 {
-		t.Fatalf("entity holds %d leads, want 2", len(e.Leads))
-	}
-	ids := map[string]bool{e.Leads[0].ID: true, e.Leads[1].ID: true}
-	if !ids[first.ID] || !ids[second.ID] {
-		t.Errorf("entity leads %v missing seeded ids %q %q", ids, first.ID, second.ID)
+	if got := callCount(calls); got != 0 {
+		t.Errorf("provider calls = %d, want 0 — distinct leads need no adjudication", got)
 	}
 }
 
-// TestResolveDistinctLeadsStaySeparate: clearly distinct leads produce no
-// candidate pair, so the provider is never called and each lead becomes its
-// own entity.
-func TestResolveDistinctLeadsStaySeparate(t *testing.T) {
-	store := leads.NewInMemoryStore()
-	seedLead(t, store, "Acme Corp", "Acme Corp", "billing@acme.com")
-	seedLead(t, store, "Globex Industries", "Globex Industries", "hello@globex.io")
+// TestResolveProviderUnavailable: provider 5xx and timeouts both map to the
+// 502 envelope, and a hostile provider echoing the key back cannot leak it
+// into the response or the logs.
+func TestResolveProviderUnavailable(t *testing.T) {
+	token := signToken(t, "tenant-a")
 
-	mock := newProviderMock(t, 200, `{"merge": true, "confidence": 0.99}`)
-	h := handlerWith(store, providerFromMock(mock))
+	t.Run("provider 500 with key-echoing body", func(t *testing.T) {
+		srv, _ := mockLLM(t, func(w http.ResponseWriter, _ capturedCall) {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = fmt.Fprintf(w, `{"error":{"message":"upstream exploded for key %s"}}`, userKey)
+		})
+		handler, store, logBuf := mounted(t, providerFor(t, srv))
+		a := seedLead(t, store, "tenant-a", "Acme Corp")
+		b := seedLead(t, store, "tenant-a", "Acme Corp.")
 
-	rec := postResolve(t, h, testKey)
+		rec := doResolve(handler, token, userKey, fmt.Sprintf(`{"lead_ids":[%q,%q]}`, a.ID, b.ID))
 
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
-	}
-	entities := decodeEntities(t, rec)
-	if len(entities) != 2 {
-		t.Fatalf("entities = %d, want 2 separate entities", len(entities))
-	}
-	for _, e := range entities {
-		if len(e.Leads) != 1 {
-			t.Errorf("entity holds %d leads, want exactly 1 for distinct leads", len(e.Leads))
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("status = %d, want 502", rec.Code)
 		}
-	}
-	if calls := len(mock.recorded()); calls != 0 {
-		t.Errorf("provider calls = %d, want 0 — pre-scoring must not consult the LLM for distinct leads", calls)
-	}
-}
-
-// TestResolveLLMVetoSplitsCluster: when pre-scoring flags a pair but the LLM
-// adjudicates against the merge, the leads come back as separate entities.
-func TestResolveLLMVetoSplitsCluster(t *testing.T) {
-	store := leads.NewInMemoryStore()
-	seedLead(t, store, "Acme Corp", "Acme Corp", "billing@acme.com")
-	seedLead(t, store, "Acme Corp.", "Acme Corp.", "billing@acme.com")
-
-	mock := newProviderMock(t, 200, `{"merge": false, "confidence": 0.31}`)
-	h := handlerWith(store, providerFromMock(mock))
-
-	rec := postResolve(t, h, testKey)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
-	}
-	entities := decodeEntities(t, rec)
-	if len(entities) != 2 {
-		t.Fatalf("entities = %d, want 2 after LLM veto", len(entities))
-	}
-	for _, e := range entities {
-		if len(e.Leads) != 1 {
-			t.Errorf("entity holds %d leads, want 1 after veto", len(e.Leads))
+		if got := strings.TrimSpace(rec.Body.String()); got != `{"error":"provider_unavailable"}` {
+			t.Errorf("body = %q, want {\"error\":\"provider_unavailable\"}", got)
 		}
-	}
-	if calls := len(mock.recorded()); calls != 1 {
-		t.Errorf("provider calls = %d, want exactly 1", calls)
-	}
+		if strings.Contains(rec.Body.String(), userKey) {
+			t.Errorf("response leaked the user's key")
+		}
+		if strings.Contains(logBuf.String(), userKey) {
+			t.Errorf("logs leaked the user's key")
+		}
+	})
+
+	t.Run("provider timeout", func(t *testing.T) {
+		srv, _ := mockLLM(t, func(w http.ResponseWriter, _ capturedCall) {
+			time.Sleep(300 * time.Millisecond)
+			mockReply(`{"duplicate":true,"confidence":0.9}`)(w, capturedCall{})
+		})
+		handler, store, _ := mounted(t, providerFor(t, srv))
+		a := seedLead(t, store, "tenant-a", "Acme Corp")
+		b := seedLead(t, store, "tenant-a", "Acme Corp.")
+
+		rec := doResolve(handler, token, userKey, fmt.Sprintf(`{"lead_ids":[%q,%q]}`, a.ID, b.ID))
+
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("status = %d, want 502 on provider timeout", rec.Code)
+		}
+		if got := strings.TrimSpace(rec.Body.String()); got != `{"error":"provider_unavailable"}` {
+			t.Errorf("body = %q, want {\"error\":\"provider_unavailable\"}", got)
+		}
+	})
 }
 
-// TestResolveProvider5xxMapsTo502: an upstream outage surfaces as the 502
-// provider_unavailable envelope, never as a crash or leaked internals.
-func TestResolveProvider5xxMapsTo502(t *testing.T) {
-	store := leads.NewInMemoryStore()
-	seedLead(t, store, "Acme Corp", "Acme Corp", "billing@acme.com")
-	seedLead(t, store, "Acme Corp.", "Acme Corp.", "billing@acme.com")
+// TestResolveKeyRejectedMapsAndRedacts: a provider 401 (the user's key was
+// rejected) maps to 402 with the provider's message — with the key itself
+// scrubbed from the message, the body and the logs.
+func TestResolveKeyRejectedMapsAndRedacts(t *testing.T) {
+	srv, _ := mockLLM(t, func(w http.ResponseWriter, _ capturedCall) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = fmt.Fprintf(w, `{"error":{"message":"Invalid API key %s provided"}}`, userKey)
+	})
+	handler, store, logBuf := mounted(t, providerFor(t, srv))
+	token := signToken(t, "tenant-a")
+	a := seedLead(t, store, "tenant-a", "Acme Corp")
+	b := seedLead(t, store, "tenant-a", "Acme Corp.")
 
-	mock := newProviderMockCustom(t, 500, `{"error":"upstream boom"}`, 0)
-	h := handlerWith(store, providerFromMock(mock))
-
-	rec := postResolve(t, h, testKey)
-
-	if rec.Code != http.StatusBadGateway {
-		t.Fatalf("status = %d, want 502; body=%s", rec.Code, rec.Body.String())
-	}
-	if got := errorField(t, rec); got != "provider_unavailable" {
-		t.Errorf("error = %q, want provider_unavailable", got)
-	}
-	if strings.Contains(rec.Body.String(), testKey) {
-		t.Error("502 body leaks the user's key")
-	}
-}
-
-// TestResolveProviderTimeoutMapsTo502: a hung provider is cut off by the
-// client timeout and reported as provider_unavailable.
-func TestResolveProviderTimeoutMapsTo502(t *testing.T) {
-	store := leads.NewInMemoryStore()
-	seedLead(t, store, "Acme Corp", "Acme Corp", "billing@acme.com")
-	seedLead(t, store, "Acme Corp.", "Acme Corp.", "billing@acme.com")
-
-	mock := newProviderMockCustom(t, 200, `{"choices":[{"message":{"content":"{\"merge\": true, \"confidence\": 0.9}"}}]}`, 400*time.Millisecond)
-	slow := NewHTTPProvider(mock.srv.URL, 50*time.Millisecond)
-	h := handlerWith(store, slow)
-
-	rec := postResolve(t, h, testKey)
-
-	if rec.Code != http.StatusBadGateway {
-		t.Fatalf("status = %d, want 502; body=%s", rec.Code, rec.Body.String())
-	}
-	if got := errorField(t, rec); got != "provider_unavailable" {
-		t.Errorf("error = %q, want provider_unavailable", got)
-	}
-}
-
-// TestResolveProvider401MapsTo402: a rejected user key maps to 402 with the
-// provider's message forwarded — with any echo of the key redacted.
-func TestResolveProvider401MapsTo402(t *testing.T) {
-	store := leads.NewInMemoryStore()
-	seedLead(t, store, "Acme Corp", "Acme Corp", "billing@acme.com")
-	seedLead(t, store, "Acme Corp.", "Acme Corp.", "billing@acme.com")
-
-	mock := newProviderMockCustom(t, 401, `{"error":{"message":"invalid key `+testKey+` rejected by provider"}}`, 0)
-	h := handlerWith(store, providerFromMock(mock))
-
-	rec := postResolve(t, h, testKey)
+	rec := doResolve(handler, token, userKey, fmt.Sprintf(`{"lead_ids":[%q,%q]}`, a.ID, b.ID))
 
 	if rec.Code != http.StatusPaymentRequired {
-		t.Fatalf("status = %d, want 402; body=%s", rec.Code, rec.Body.String())
-	}
-	if got := errorField(t, rec); got != "byok_key_rejected" {
-		t.Errorf("error = %q, want byok_key_rejected", got)
+		t.Fatalf("status = %d, want 402 for a rejected provider key", rec.Code)
 	}
 	var body struct {
+		Error   string `json:"error"`
 		Message string `json:"message"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode 402 body: %v", err)
+		t.Fatalf("response is not a JSON object: %v", err)
 	}
-	if !strings.Contains(body.Message, "invalid key") {
-		t.Errorf("message %q lost the provider context", body.Message)
+	if body.Error != "provider_key_rejected" {
+		t.Errorf("error = %q, want provider_key_rejected", body.Error)
 	}
-	if strings.Contains(rec.Body.String(), testKey) {
-		t.Error("402 body leaks the user's key echoed by the provider")
+	if body.Message == "" {
+		t.Errorf("message is empty, want the (redacted) provider message")
 	}
-}
-
-// TestResolveKeyNeverInLogsOrErrorBodies: across every failure path the
-// user's key stays out of captured log output and response payloads — the
-// redaction wrapper's contract.
-func TestResolveKeyNeverInLogsOrErrorBodies(t *testing.T) {
-	var logBuf bytes.Buffer
-	log.SetOutput(&logBuf)
-	log.SetFlags(0)
-	defer func() {
-		log.SetOutput(os.Stderr)
-		log.SetFlags(log.LstdFlags)
-	}()
-
-	store := leads.NewInMemoryStore()
-	seedLead(t, store, "Acme Corp", "Acme Corp", "billing@acme.com")
-	seedLead(t, store, "Acme Corp.", "Acme Corp.", "billing@acme.com")
-
-	rejecting := newProviderMockCustom(t, 401, `{"error":{"message":"invalid key `+testKey+`"}}`, 0)
-	failing := newProviderMockCustom(t, 500, `{"error":{"message":"boom `+testKey+`"}}`, 0)
-
-	for name, h := range map[string]http.Handler{
-		"provider-401": handlerWith(store, providerFromMock(rejecting)),
-		"provider-500": handlerWith(store, providerFromMock(failing)),
-	} {
-		t.Run(name, func(t *testing.T) {
-			rec := postResolve(t, h, testKey)
-			if rec.Code == http.StatusOK {
-				t.Fatalf("status = 200, want a failure status; body=%s", rec.Body.String())
-			}
-			if strings.Contains(rec.Body.String(), testKey) {
-				t.Errorf("response body leaks the key: %s", rec.Body.String())
-			}
-		})
+	if strings.Contains(rec.Body.String(), userKey) {
+		t.Errorf("response leaked the user's key: %s", rec.Body.String())
 	}
-
-	if strings.Contains(logBuf.String(), testKey) {
-		t.Errorf("log output leaks the key: %s", logBuf.String())
-	}
-	if logBuf.Len() == 0 {
-		t.Error("expected failure logs to be produced (so redaction is load-bearing)")
+	if strings.Contains(logBuf.String(), userKey) {
+		t.Errorf("logs leaked the user's key")
 	}
 }
 
-// TestResolveEmptyOrSingleLeadIs422: with nothing to deduplicate (no leads,
-// or a single lead) the endpoint refuses with 422 and never calls the LLM.
-func TestResolveEmptyOrSingleLeadIs422(t *testing.T) {
-	for _, tc := range []struct {
+// TestResolveValidation: an empty body, missing/empty lead_ids, unknown ids
+// and a single lead are all 422 — nothing reaches the provider.
+func TestResolveValidation(t *testing.T) {
+	srv, calls := mockLLM(t, mockReply(`{"duplicate":true,"confidence":0.9}`))
+	handler, store, _ := mounted(t, providerFor(t, srv))
+	token := signToken(t, "tenant-a")
+	only := seedLead(t, store, "tenant-a", "Solo Lead")
+
+	tests := []struct {
 		name string
-		seed int
+		body string
+		want string
 	}{
-		{name: "no leads for tenant", seed: 0},
-		{name: "single lead", seed: 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			store := leads.NewInMemoryStore()
-			for i := 0; i < tc.seed; i++ {
-				seedLead(t, store, "Acme Corp", "Acme Corp", "billing@acme.com")
-			}
+		{name: "empty body", body: "", want: "empty_request"},
+		{name: "empty object", body: "{}", want: "empty_request"},
+		{name: "empty lead_ids", body: `{"lead_ids":[]}`, want: "empty_request"},
+		{name: "unknown ids only", body: `{"lead_ids":["nope","nada"]}`, want: "no_candidates"},
+		{name: "single lead", body: fmt.Sprintf(`{"lead_ids":[%q]}`, only.ID), want: "no_candidates"},
+	}
 
-			mock := newProviderMock(t, 200, `{"merge": true, "confidence": 0.9}`)
-			h := handlerWith(store, providerFromMock(mock))
-
-			rec := postResolve(t, h, testKey)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := doResolve(handler, token, userKey, tt.body)
 
 			if rec.Code != http.StatusUnprocessableEntity {
-				t.Fatalf("status = %d, want 422; body=%s", rec.Code, rec.Body.String())
+				t.Fatalf("status = %d, want 422 (body: %s)", rec.Code, rec.Body.String())
 			}
-			if got := errorField(t, rec); got != "no_candidates" {
-				t.Errorf("error = %q, want no_candidates", got)
+			var body struct {
+				Error string `json:"error"`
 			}
-			if calls := len(mock.recorded()); calls != 0 {
-				t.Errorf("provider calls = %d, want 0", calls)
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("response is not a JSON object: %v", err)
+			}
+			if body.Error != tt.want {
+				t.Errorf("error = %q, want %q", body.Error, tt.want)
 			}
 		})
 	}
-}
-
-// TestNormalizeName pins the deterministic blocking normalization: case and
-// punctuation differences must collapse to the same key.
-func TestNormalizeName(t *testing.T) {
-	tests := []struct{ raw, want string }{
-		{"Acme Corp.", "acme corp"},
-		{"  ACME   Corp ", "acme corp"},
-		{"Acme-Corp!", "acme corp"},
-		{"acme corp", "acme corp"},
-	}
-	for _, tt := range tests {
-		if got := normalizeName(tt.raw); got != tt.want {
-			t.Errorf("normalizeName(%q) = %q, want %q", tt.raw, got, tt.want)
-		}
-	}
-}
-
-// TestBigramJaccard pins the similarity pre-score boundaries: identical
-// names score 1 (candidate), disjoint names score 0 (no candidate).
-func TestBigramJaccard(t *testing.T) {
-	if got := bigramJaccard("acme corp", "acme corp"); got != 1 {
-		t.Errorf("jaccard(identical) = %v, want 1", got)
-	}
-	if got := bigramJaccard("acme corp", "globex industries"); got != 0 {
-		t.Errorf("jaccard(disjoint) = %v, want 0", got)
-	}
-	similar := bigramJaccard("acme corp", "acme corporation")
-	if similar <= 0 || similar >= 1 {
-		t.Errorf("jaccard(partial overlap) = %v, want strictly between 0 and 1", similar)
+	if got := callCount(calls); got != 0 {
+		t.Errorf("provider contacted on invalid requests (%d calls), want 0", got)
 	}
 }

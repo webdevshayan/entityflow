@@ -1,3 +1,6 @@
+import ChatPanel from '../components/ChatPanel';
+import ByokSettings from '../components/ByokSettings';
+
 export default function Home() {
   return (
     <main>
@@ -7,6 +10,8 @@ export default function Home() {
         never touch our servers.
       </p>
       <p>Placeholder page — features land issue by issue from the TDD backlog.</p>
+      <ByokSettings />
+      <ChatPanel />
     </main>
   );
 }
