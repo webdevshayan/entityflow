@@ -1,17 +1,9 @@
-import ChatPanel from '../components/ChatPanel';
-import ByokSettings from '../components/ByokSettings';
+import { redirect } from 'next/navigation';
 
+/**
+ * The workspace entry point is the leads dashboard (issue #42): `/` sends the
+ * user straight to the workspace instead of rendering a placeholder.
+ */
 export default function Home() {
-  return (
-    <main>
-      <h1>EntityFlow</h1>
-      <p>
-        AI-powered CRM with entity resolution at its core. Bring your own key — your LLM credentials
-        never touch our servers.
-      </p>
-      <p>Placeholder page — features land issue by issue from the TDD backlog.</p>
-      <ByokSettings />
-      <ChatPanel />
-    </main>
-  );
+  redirect('/leads');
 }

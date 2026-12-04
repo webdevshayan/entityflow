@@ -1,4 +1,3 @@
-import { render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import Home from '../app/page';
@@ -16,7 +15,7 @@ vi.mock('next/navigation', () => ({
  */
 describe('home page', () => {
   it('redirects to the leads workspace', () => {
-    render(<Home />);
+    Home();
 
     expect(redirectMock).toHaveBeenCalledWith('/leads');
   });
