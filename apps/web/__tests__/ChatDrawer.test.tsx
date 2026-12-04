@@ -1,20 +1,20 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import ChatPanel from '../components/ChatPanel';
-import Home from '../app/page';
-import { BYOK_STORAGE_KEY } from '../lib/byok';
+import ChatDrawer from '@/components/ChatDrawer';
+import { BYOK_STORAGE_KEY } from '@/lib/byok';
 
 /**
- * Test-first contract for issue #12 — Web Chat UI.
- * The chat panel keeps the message list in state: user vs assistant turns are
- * styled distinctly, sending appends an optimistic user message and POSTs
- * /api/chat with the BYOK header (X-LLM-API-Key) and the conversation history.
- * While a reply is pending a "thinking…" indicator shows and the input is
- * disabled. Streamed responses render chunk-by-chunk as they arrive and the
- * final message persists after the stream closes. Failures surface an alert
- * with a Retry action and mark the failed optimistic message instead of
- * dropping it.
+ * Test-first contract for issue #12 — Web Chat UI — restyled by issue #42 to
+ * the `entityflow_ai_assistant` drawer: user vs assistant turns are styled
+ * distinctly, sending appends an optimistic user message and POSTs /api/chat
+ * with the BYOK header (X-LLM-API-Key) and the conversation history. While a
+ * reply is pending a "thinking…" indicator shows and the input is disabled.
+ * Streamed responses render chunk-by-chunk as they arrive and the final
+ * message persists after the stream closes. Failures surface an alert with a
+ * Retry action and mark the failed optimistic message instead of dropping it.
+ * The drawer header carries the connection status dot driven by the saved
+ * BYOK key.
  */
 
 const TEST_KEY = 'sk-test-abc123';
@@ -113,9 +113,9 @@ function calledWith(fetchMock: ReturnType<typeof vi.fn>, needle: string): [strin
 }
 
 function typeAndSend(message: string) {
-  const input = screen.getByLabelText('Message') as HTMLInputElement;
+  const input = screen.getByLabelText('Ask anything about your leads') as HTMLInputElement;
   fireEvent.change(input, { target: { value: message } });
-  fireEvent.click(screen.getByRole('button', { name: /send/i }));
+  fireEvent.click(screen.getByRole('button', { name: /send query/i }));
 }
 
 beforeEach(() => {
@@ -129,11 +129,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('chat panel (issue #12)', () => {
-  it('is mounted on the home page', () => {
-    render(<Home />);
+describe('AI assistant drawer (issue #12 behavior, issue #42 chrome)', () => {
+  it('renders the drawer with connection status driven by the saved BYOK key', () => {
+    render(<ChatDrawer />);
 
-    expect(screen.getByRole('region', { name: 'Chat' })).toBeTruthy();
+    const drawer = screen.getByRole('complementary', { name: /ai assistant/i });
+    expect(drawer).toBeTruthy();
+    expect(screen.getByRole('button', { name: /close ai assistant/i })).toBeTruthy();
+    expect(screen.getByText(/connected \(gemini\)/i)).toBeTruthy();
+  });
+
+  it('shows the not-connected status when no key is saved', () => {
+    sessionStorage.clear();
+    render(<ChatDrawer />);
+
+    expect(screen.getByText(/api key required/i)).toBeTruthy();
   });
 
   it('renders the message list with distinct user vs assistant styling from state', async () => {
@@ -143,7 +153,7 @@ describe('chat panel (issue #12)', () => {
       }
       throw new Error(`unexpected fetch: ${url}`);
     });
-    render(<ChatPanel />);
+    render(<ChatDrawer />);
 
     typeAndSend('first question');
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
@@ -165,7 +175,7 @@ describe('chat panel (issue #12)', () => {
       () => new Promise<MockResponse>(() => undefined),
     ) as unknown as ReturnType<typeof vi.fn>;
     vi.stubGlobal('fetch', fetchMock);
-    render(<ChatPanel />);
+    render(<ChatDrawer />);
 
     typeAndSend('hello there');
 
@@ -184,13 +194,13 @@ describe('chat panel (issue #12)', () => {
       'fetch',
       vi.fn(() => new Promise<MockResponse>(() => undefined)),
     );
-    render(<ChatPanel />);
+    render(<ChatDrawer />);
 
     typeAndSend('hello there');
     await waitFor(() => expect(screen.getByTestId('chat-thinking')).toBeTruthy());
     expect(screen.getByTestId('chat-thinking').textContent).toMatch(/thinking/i);
 
-    const input = screen.getByLabelText('Message') as HTMLInputElement;
+    const input = screen.getByLabelText('Ask anything about your leads') as HTMLInputElement;
     expect(input.disabled).toBe(true);
   });
 
@@ -198,7 +208,7 @@ describe('chat panel (issue #12)', () => {
     const { response, stream } = mockStreamResponse();
     const fetchMock = vi.fn(async () => response) as unknown as ReturnType<typeof vi.fn>;
     vi.stubGlobal('fetch', fetchMock);
-    render(<ChatPanel />);
+    render(<ChatDrawer />);
 
     typeAndSend('hello there');
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
@@ -216,7 +226,7 @@ describe('chat panel (issue #12)', () => {
 
     // The final message persists and the pending state clears.
     expect(screen.queryByTestId('chat-thinking')).toBeNull();
-    const input = screen.getByLabelText('Message') as HTMLInputElement;
+    const input = screen.getByLabelText('Ask anything about your leads') as HTMLInputElement;
     expect(input.disabled).toBe(false);
     expect(screen.getByTestId('chat-assistant-text').textContent).toContain('Hello there');
   });
@@ -228,7 +238,7 @@ describe('chat panel (issue #12)', () => {
       }
       throw new Error(`unexpected fetch: ${url}`);
     });
-    render(<ChatPanel />);
+    render(<ChatDrawer />);
 
     typeAndSend('hello there');
     await waitFor(() =>
@@ -259,7 +269,7 @@ describe('chat panel (issue #12)', () => {
       }
       throw new Error(`unexpected fetch: ${url}`);
     });
-    render(<ChatPanel />);
+    render(<ChatDrawer />);
 
     typeAndSend('hello there');
 
@@ -278,7 +288,7 @@ describe('chat panel (issue #12)', () => {
       }
       throw new Error(`unexpected fetch: ${url}`);
     });
-    render(<ChatPanel />);
+    render(<ChatDrawer />);
 
     typeAndSend('hello there');
     await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
@@ -304,7 +314,7 @@ describe('chat panel (issue #12)', () => {
       }
       throw new Error(`unexpected fetch: ${url}`);
     });
-    render(<ChatPanel />);
+    render(<ChatDrawer />);
 
     typeAndSend('hello there');
     await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
@@ -334,7 +344,7 @@ describe('chat panel (issue #12)', () => {
       }
       throw new Error(`unexpected fetch: ${url}`);
     });
-    render(<ChatPanel />);
+    render(<ChatDrawer />);
 
     typeAndSend('first question');
     await waitFor(() =>
@@ -362,7 +372,7 @@ describe('chat panel (issue #12)', () => {
       () => new Promise<MockResponse>(() => undefined),
     ) as unknown as ReturnType<typeof vi.fn>;
     vi.stubGlobal('fetch', fetchMock);
-    render(<ChatPanel />);
+    render(<ChatDrawer />);
 
     typeAndSend('hello there');
     await waitFor(() => expect(screen.getAllByTestId('chat-message-user')).toHaveLength(1));

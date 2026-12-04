@@ -1,7 +1,13 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LeadsDashboard } from '@/components/LeadsDashboard';
+
+const pushMock = vi.fn();
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: pushMock, refresh: vi.fn() }),
+}));
 
 /**
  * Test-first contract for issue #5 — Web Leads Dashboard, pinned to the
@@ -12,6 +18,11 @@ import { LeadsDashboard } from '@/components/LeadsDashboard';
  * below exercise that derivation end to end through real-shaped responses.
  * The tenant JWT is read from sessionStorage key `ef_jwt` and sent as
  * `Authorization: Bearer <jwt>` on every leads fetch.
+ *
+ * Issue #42 redesign additions: the design's "Showing X-Y of Z" pagination
+ * label replaces "Page X of Y", rows are selectable and a "Resolve duplicates"
+ * action POSTs the selected ids to POST /api/resolve (issue #8) and routes to
+ * the resolution review surface (issue #39/#42).
  */
 
 interface Lead {
@@ -62,6 +73,7 @@ describe('LeadsDashboard', () => {
 
   beforeEach(() => {
     sessionStorage.clear();
+    pushMock.mockClear();
     fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
   });
@@ -89,6 +101,52 @@ describe('LeadsDashboard', () => {
     expect(screen.getByText('grace@navy.mil')).toBeTruthy();
   });
 
+  it('renders the row status as a pill when the lead carries one', async () => {
+    fetchMock.mockResolvedValue(okResponse(apiEnvelope([ada])));
+
+    render(<LeadsDashboard />);
+
+    const pill = await screen.findByText('new');
+    expect(pill.className).toContain('rounded-full');
+  });
+
+  it('selectable rows: select-all checks every row and drives the Resolve duplicates action', async () => {
+    fetchMock.mockResolvedValue(okResponse(apiEnvelope([ada, grace])));
+    fetchMock.mockResolvedValue(okResponse({ entities: [] }));
+
+    render(<LeadsDashboard />);
+    await screen.findByText('Ada Lovelace');
+
+    // No resolve action before a selection exists.
+    expect(screen.queryByRole('button', { name: /resolve duplicates/i })).toBeNull();
+
+    fireEvent.click(screen.getByLabelText('Select all leads'));
+
+    const adaBox = screen.getByLabelText('Select Ada Lovelace') as HTMLInputElement;
+    const graceBox = screen.getByLabelText('Select Grace Hopper') as HTMLInputElement;
+    expect(adaBox.checked).toBe(true);
+    expect(graceBox.checked).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: /resolve duplicates/i }));
+
+    await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/leads/resolve'));
+    const resolveCall = fetchMock.mock.calls.find(([url]) => String(url) === '/api/resolve');
+    expect(resolveCall).toBeDefined();
+    const [, init] = resolveCall as unknown as [string, RequestInit];
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toEqual({ lead_ids: ['lead_1', 'lead_2'] });
+  });
+
+  it('search filter: rows whose fields do not match the query are hidden client-side', async () => {
+    fetchMock.mockResolvedValue(okResponse(apiEnvelope([ada, grace])));
+
+    render(<LeadsDashboard filter="grace" />);
+    await screen.findByText('Grace Hopper');
+
+    expect(screen.queryByText('Ada Lovelace')).toBeNull();
+    expect(screen.getByText('Grace Hopper')).toBeTruthy();
+  });
+
   it('pagination: clicking next requests page=2 and the indicator reflects the change; prev returns to page=1', async () => {
     fetchMock.mockResolvedValueOnce(okResponse(apiEnvelope([ada], 1, 2, 10)));
     fetchMock.mockResolvedValueOnce(okResponse(apiEnvelope([grace], 2, 2, 10)));
@@ -104,14 +162,14 @@ describe('LeadsDashboard', () => {
     expect(nextCall).toBeDefined();
     expect(String(nextCall?.[0])).toContain('page=2');
     expect(String(nextCall?.[0])).toContain('limit=10');
-    expect(screen.getByText(/page 2 of 2/i)).toBeTruthy();
+    expect(screen.getByText(/showing 11-11 of 11/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /previous page/i }));
     await screen.findByText('Ada Lovelace');
 
     const prevCall = fetchMock.mock.calls.at(-1) as unknown[] | undefined;
     expect(String(prevCall?.[0])).toContain('page=1');
-    expect(screen.getByText(/page 1 of 2/i)).toBeTruthy();
+    expect(screen.getByText(/showing 1-10 of 11/i)).toBeTruthy();
   });
 
   it('empty state: zero leads renders the empty-state message and an Add leads CTA, not a blank table', async () => {
