@@ -18,9 +18,7 @@ describe('upload leads page (issue #42)', () => {
     render(<UploadPage />);
 
     expect(screen.getByRole('heading', { name: /upload leads/i })).toBeTruthy();
-    expect(
-      screen.getByText(/upload a csv to automatically resolve entities/i),
-    ).toBeTruthy();
+    expect(screen.getByText(/upload a csv to automatically resolve entities/i)).toBeTruthy();
     expect(screen.getByRole('button', { name: /upload csv/i })).toBeTruthy();
   });
 });

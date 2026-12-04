@@ -55,8 +55,18 @@ const sugB: Suggestion = {
   ],
 };
 
-const leadJohn: Lead = { id: 'lead_1', name: 'John Smith', company: 'Acme Corp', email: 'john@acme.com' };
-const leadJ: Lead = { id: 'lead_2', name: 'J. Smith', company: 'Acme Corporation', email: 'j.smith@acme.com' };
+const leadJohn: Lead = {
+  id: 'lead_1',
+  name: 'John Smith',
+  company: 'Acme Corp',
+  email: 'john@acme.com',
+};
+const leadJ: Lead = {
+  id: 'lead_2',
+  name: 'J. Smith',
+  company: 'Acme Corporation',
+  email: 'j.smith@acme.com',
+};
 
 function jsonOk(body: unknown) {
   return { ok: true, status: 200, json: async () => body };
@@ -111,12 +121,14 @@ describe('duplicate resolution page (issue #42, closes the #39 UI gap)', () => {
 
     expect(screen.getByRole('heading', { name: /duplicate resolution/i })).toBeTruthy();
     expect(await screen.findByText(/1 of 2 pending/i)).toBeTruthy();
-    expect(screen.getByText('John Smith')).toBeTruthy();
-    expect(screen.getByText('Acme Corp')).toBeTruthy();
-    expect(screen.getByText('john@acme.com')).toBeTruthy();
-    expect(screen.getByText('J. Smith')).toBeTruthy();
-    expect(screen.getByText('Acme Corporation')).toBeTruthy();
-    expect(screen.getByText('j.smith@acme.com')).toBeTruthy();
+    // Company and email values also appear as conflicting-field radio labels,
+    // so assert on the multiplicity instead of uniqueness.
+    expect(screen.getAllByText('John Smith').length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('Acme Corp')).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('john@acme.com')).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('J. Smith').length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('Acme Corporation')).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('j.smith@acme.com')).length).toBeGreaterThan(0);
     expect(screen.getByText('87% Match')).toBeTruthy();
     expect(screen.getByRole('button', { name: /merge records/i })).toBeTruthy();
     expect(screen.getByRole('button', { name: /^ignore$/i })).toBeTruthy();
@@ -130,8 +142,8 @@ describe('duplicate resolution page (issue #42, closes the #39 UI gap)', () => {
     await screen.findByText('87% Match');
 
     // Name (John Smith vs J. Smith), Company and Email all differ -> 3 rows.
+    expect(await screen.findByRole('radio', { name: 'John Smith' })).toBeTruthy();
     expect(screen.getByText(/conflicting fields/i)).toBeTruthy();
-    expect(screen.getByRole('radio', { name: 'John Smith' })).toBeTruthy();
     expect(screen.getByRole('radio', { name: 'J. Smith' })).toBeTruthy();
     expect(screen.getByRole('radio', { name: 'Acme Corp' })).toBeTruthy();
     expect(screen.getByRole('radio', { name: 'Acme Corporation' })).toBeTruthy();
@@ -156,7 +168,9 @@ describe('duplicate resolution page (issue #42, closes the #39 UI gap)', () => {
       const leadMatch = url.match(/^\/api\/leads\/(lead_\d+)$/);
       if (leadMatch) {
         const leads: Record<string, Lead> = { lead_1: leadJohn, lead_2: leadJ };
-        return jsonOk(leads[leadMatch[1]] ?? { id: leadMatch[1], name: '', company: '', email: '' });
+        return jsonOk(
+          leads[leadMatch[1]] ?? { id: leadMatch[1], name: '', company: '', email: '' },
+        );
       }
       throw new Error(`unexpected fetch: ${url}`);
     });
@@ -190,7 +204,9 @@ describe('duplicate resolution page (issue #42, closes the #39 UI gap)', () => {
       const leadMatch = url.match(/^\/api\/leads\/(lead_\d+)$/);
       if (leadMatch) {
         const leads: Record<string, Lead> = { lead_1: leadJohn, lead_2: leadJ };
-        return jsonOk(leads[leadMatch[1]] ?? { id: leadMatch[1], name: '', company: '', email: '' });
+        return jsonOk(
+          leads[leadMatch[1]] ?? { id: leadMatch[1], name: '', company: '', email: '' },
+        );
       }
       throw new Error(`unexpected fetch: ${url}`);
     });
@@ -214,6 +230,8 @@ describe('duplicate resolution page (issue #42, closes the #39 UI gap)', () => {
 
     expect(await screen.findByText(/no pending duplicates/i)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /merge records/i })).toBeNull();
-    expect(screen.getByRole('link', { name: /back to leads/i }).getAttribute('href')).toBe('/leads');
+    expect(screen.getByRole('link', { name: /back to leads/i }).getAttribute('href')).toBe(
+      '/leads',
+    );
   });
 });

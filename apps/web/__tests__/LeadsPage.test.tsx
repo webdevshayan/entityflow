@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import LeadsPage from '@/app/leads/page';
@@ -32,7 +32,12 @@ interface LeadsApiEnvelope {
   meta: { page: number; limit: number; total: number };
 }
 
-const ada: Lead = { id: 'lead_1', name: 'Ada Lovelace', company: 'Analytical Engines Ltd', email: 'ada@analytical.dev' };
+const ada: Lead = {
+  id: 'lead_1',
+  name: 'Ada Lovelace',
+  company: 'Analytical Engines Ltd',
+  email: 'ada@analytical.dev',
+};
 
 function apiEnvelope(leads: Lead[], total = leads.length): LeadsApiEnvelope {
   return { data: leads, meta: { page: 1, limit: 10, total } };
@@ -84,16 +89,22 @@ describe('leads page — Stitch app shell (issue #42)', () => {
     const dialog = await screen.findByRole('dialog', { name: /add lead/i });
     expect(dialog).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText(/full name/i), { target: { value: 'Grace Hopper' } });
-    fireEvent.change(screen.getByLabelText(/company/i), { target: { value: 'Navy Systems Inc' } });
-    fireEvent.change(screen.getByLabelText(/email/i), { target: { value: 'grace@navy.mil' } });
-    fireEvent.click(screen.getByRole('button', { name: /^add lead$/i }));
+    fireEvent.change(within(dialog).getByLabelText(/full name/i), {
+      target: { value: 'Grace Hopper' },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/company/i), {
+      target: { value: 'Navy Systems Inc' },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/email/i), {
+      target: { value: 'grace@navy.mil' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: /^add lead$/i }));
 
     await waitFor(() => {
       const createCall = fetchMock.mock.calls.find(([url]) => String(url) === '/api/leads');
       expect(createCall).toBeDefined();
     });
-    const [url, init] = fetchMock.mock.calls.find(
+    const [, init] = fetchMock.mock.calls.find(
       ([callUrl]) => String(callUrl) === '/api/leads',
     ) as unknown as [string, RequestInit];
     expect(init.method).toBe('POST');

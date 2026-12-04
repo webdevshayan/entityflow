@@ -64,7 +64,7 @@ function apiEnvelope(leads: Lead[], page = 1, totalPages = 1, limit = 10): Leads
   return { data: leads, meta: { page, limit, total } };
 }
 
-function okResponse(body: LeadsApiEnvelope) {
+function okResponse(body: unknown) {
   return { ok: true, status: 200, json: async () => body };
 }
 
@@ -111,8 +111,8 @@ describe('LeadsDashboard', () => {
   });
 
   it('selectable rows: select-all checks every row and drives the Resolve duplicates action', async () => {
-    fetchMock.mockResolvedValue(okResponse(apiEnvelope([ada, grace])));
-    fetchMock.mockResolvedValue(okResponse({ entities: [] }));
+    fetchMock.mockResolvedValueOnce(okResponse(apiEnvelope([ada, grace])));
+    fetchMock.mockResolvedValueOnce(okResponse({ entities: [] }));
 
     render(<LeadsDashboard />);
     await screen.findByText('Ada Lovelace');
