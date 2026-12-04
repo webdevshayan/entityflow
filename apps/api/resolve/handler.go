@@ -28,15 +28,6 @@ type resolveHandler struct {
 	suggestions SuggestionsStore
 }
 
-// suggestionPayload is the review UI's view of one suggestion (issue #39):
-// the shape lib/resolve.ts consumes.
-type suggestionPayload struct {
-	ID         string           `json:"id"`
-	Name       string           `json:"name"`
-	Confidence float64          `json:"confidence"`
-	Leads      []SuggestionLead `json:"leads"`
-}
-
 // NewHandler mounts POST /api/resolve plus the suggestions review surface
 // (issue #39): GET /api/resolve/suggestions and the per-suggestion
 // merge/dismiss transitions. Everything must sit behind auth.RequireAuth:
@@ -149,12 +140,7 @@ func (h *resolveHandler) handleListSuggestions(w http.ResponseWriter, r *http.Re
 
 	payload := make([]suggestionPayload, 0, len(pending))
 	for _, sug := range pending {
-		payload = append(payload, suggestionPayload{
-			ID:         sug.ID,
-			Name:       sug.Name,
-			Confidence: sug.Confidence,
-			Leads:      sug.Leads,
-		})
+		payload = append(payload, sug.payload())
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"suggestions": payload})
 }

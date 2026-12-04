@@ -30,6 +30,26 @@ type Suggestion struct {
 	CreatedAt  time.Time
 }
 
+// suggestionPayload is the review UI's view of one suggestion (issue #39):
+// the shape lib/resolve.ts consumes. The mapping lives beside the type so
+// the HTTP handler stays transport-only.
+type suggestionPayload struct {
+	ID         string           `json:"id"`
+	Name       string           `json:"name"`
+	Confidence float64          `json:"confidence"`
+	Leads      []SuggestionLead `json:"leads"`
+}
+
+// payload projects the suggestion into its client-facing shape.
+func (s Suggestion) payload() suggestionPayload {
+	return suggestionPayload{
+		ID:         s.ID,
+		Name:       s.Name,
+		Confidence: s.Confidence,
+		Leads:      s.Leads,
+	}
+}
+
 // Suggestion states: pending suggestions are listed; merged and dismissed
 // are retired.
 const (
