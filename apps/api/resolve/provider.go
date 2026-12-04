@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // LeadRef is the provider-facing projection of one lead: the fields the
@@ -175,7 +176,15 @@ func providerMessage(body []byte) string {
 	const maxRaw = 200
 	raw := string(body)
 	if len(raw) > maxRaw {
-		raw = raw[:maxRaw]
+		cut := maxRaw
+		// Back off to a rune boundary: byte-slicing mid-rune yields
+		// invalid UTF-8, which the JSON encoder renders as
+		// replacement-char noise in the client-facing 402 message.
+		for cut > 0 && !utf8.RuneStart(raw[cut]) {
+			cut--
+		}
+
+		raw = raw[:cut]
 	}
 
 	return strings.TrimSpace(raw)
