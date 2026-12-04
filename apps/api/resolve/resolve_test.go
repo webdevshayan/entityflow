@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/golang-jwt/jwt/v5"
 
@@ -397,5 +398,39 @@ func TestResolveValidation(t *testing.T) {
 	}
 	if got := callCount(calls); got != 0 {
 		t.Errorf("provider contacted on invalid requests (%d calls), want 0", got)
+	}
+}
+
+// TestResolveProviderErrorMessageTruncatesAtRuneBoundary: the raw-body
+// fallback for an opaque provider 401 must slice at a rune boundary — a torn
+// multi-byte rune would reach the client as invalid UTF-8 (the JSON encoder
+// renders replacement-char noise in the 402 message).
+func TestResolveProviderErrorMessageTruncatesAtRuneBoundary(t *testing.T) {
+	opaqueBody := strings.Repeat("日", 67) // 201 bytes; byte 200 tears the 67th rune
+	srv, _ := mockLLM(t, func(w http.ResponseWriter, _ capturedCall) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(opaqueBody))
+	})
+	handler, store, _ := mounted(t, providerFor(t, srv))
+	token := signToken(t, "tenant-a")
+	a := seedLead(t, store, "tenant-a", "Acme Corp")
+	b := seedLead(t, store, "tenant-a", "Acme Corp.")
+
+	rec := doResolve(handler, token, userKey, fmt.Sprintf(`{"lead_ids":[%q,%q]}`, a.ID, b.ID))
+
+	if rec.Code != http.StatusPaymentRequired {
+		t.Fatalf("status = %d, want 402 (body: %s)", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("response is not a JSON object: %v", err)
+	}
+	if want := strings.Repeat("日", 66); body.Message != want {
+		t.Errorf("message = %d bytes, want the clean 66-rune prefix (%d bytes)", len(body.Message), len(want))
+	}
+	if strings.ContainsRune(body.Message, utf8.RuneError) {
+		t.Errorf("message contains torn-rune replacement characters")
 	}
 }
