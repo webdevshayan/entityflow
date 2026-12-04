@@ -22,6 +22,12 @@ function fillForm(email: string, password: string) {
   fireEvent.change(screen.getByLabelText(/password/i), { target: { value: password } });
 }
 
+/**
+ * Issue #42: the login surface follows the `entityflow_login` Stitch design —
+ * a split screen with the brand story on the left and the credentials form on
+ * the right. The design's copy replaces the old one ("Log in to EntityFlow",
+ * button "Log In"); every behavioral contract from the #3 chain is kept.
+ */
 describe('login page', () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
@@ -39,12 +45,14 @@ describe('login page', () => {
     clearToken();
   });
 
-  it('renders the email input, password input, and submit button', () => {
+  it('renders the brand headline, the form heading, email, password, and submit button', () => {
     render(<LoginPage />);
 
+    expect(screen.getByRole('heading', { name: /resolve your data/i })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: /log in to entityflow/i })).toBeTruthy();
     expect(screen.getByLabelText(/email/i)).toBeTruthy();
     expect(screen.getByLabelText(/password/i)).toBeTruthy();
-    expect(screen.getByRole('button', { name: /sign in/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /log in/i })).toBeTruthy();
   });
 
   it('posts the entered credentials to /api/auth/login', async () => {
@@ -52,7 +60,7 @@ describe('login page', () => {
     render(<LoginPage />);
     fillForm('ada@example.com', 'correct horse battery');
 
-    fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+    fireEvent.click(screen.getByRole('button', { name: /log in/i }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expect(fetchMock).toHaveBeenCalledWith('/api/auth/login', {
@@ -67,7 +75,7 @@ describe('login page', () => {
     render(<LoginPage />);
     fillForm('ada@example.com', 'correct horse battery');
 
-    fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+    fireEvent.click(screen.getByRole('button', { name: /log in/i }));
 
     await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/leads'));
     expect(getToken()).toBe('jwt-token');
@@ -78,7 +86,7 @@ describe('login page', () => {
     render(<LoginPage />);
     fillForm('ada@example.com', 'not the password');
 
-    fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+    fireEvent.click(screen.getByRole('button', { name: /log in/i }));
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('Invalid email or password');
@@ -95,7 +103,7 @@ describe('login page', () => {
     );
     render(<LoginPage />);
     fillForm('ada@example.com', 'correct horse battery');
-    const button = screen.getByRole('button', { name: /sign in/i }) as HTMLButtonElement;
+    const button = screen.getByRole('button', { name: /log in/i }) as HTMLButtonElement;
 
     fireEvent.click(button);
 
@@ -111,11 +119,11 @@ describe('login page', () => {
     render(<LoginPage />);
 
     fillForm('', 'correct horse battery');
-    fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+    fireEvent.click(screen.getByRole('button', { name: /log in/i }));
     expect(fetchMock).not.toHaveBeenCalled();
 
     fillForm('ada@example.com', '');
-    fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+    fireEvent.click(screen.getByRole('button', { name: /log in/i }));
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -125,7 +133,7 @@ describe('login page', () => {
     render(<LoginPage />);
     fillForm('ada@example.com', 'correct horse battery');
 
-    fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+    fireEvent.click(screen.getByRole('button', { name: /log in/i }));
 
     await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/leads'));
     expect(setItemSpy).not.toHaveBeenCalled();
@@ -136,7 +144,7 @@ describe('login page', () => {
     render(<LoginPage />);
     fillForm('ada@example.com', 'correct horse battery');
 
-    fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+    fireEvent.click(screen.getByRole('button', { name: /log in/i }));
 
     await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/leads'));
     expect(window.sessionStorage.getItem('ef_jwt')).toBe('jwt-token');
