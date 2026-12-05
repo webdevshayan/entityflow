@@ -12,10 +12,12 @@ const networkError = 'Unable to sign in — please try again.';
 
 /**
  * Login surface per the `entityflow_login` Stitch design (issue #42): a
- * 60/40 split screen — brand story, wireframe graphic and compliance footer
- * on the left, the credentials form on the right. All behavioral contracts
- * from the #3 chain are unchanged (POST /api/auth/login, sessionStorage
- * mirror, invalid-credentials alert, pending spinner).
+ * 60/40 split screen — brand story and wireframe graphic on the left, the
+ * credentials form on the right. All behavioral contracts from the #3 chain
+ * are unchanged (POST /api/auth/login, sessionStorage mirror,
+ * invalid-credentials alert, pending spinner). No compliance claims or dead
+ * anchors are shipped: there is no SOC2 certification, no version string,
+ * and no forgot-password/signup route to point at.
  */
 export default function LoginPage() {
   const router = useRouter();
@@ -120,9 +122,8 @@ export default function LoginPage() {
           </div>
         </div>
 
-        <footer className="flex items-center justify-between text-light-on-surface-variant">
-          <span className="font-label text-label-md">EntityFlow Enterprise v2.4</span>
-          <span className="font-label text-label-md">SOC2 Type II Certified</span>
+        <footer className="flex items-center text-light-on-surface-variant">
+          <span className="font-label text-label-md">© EntityFlow</span>
         </footer>
       </section>
 
@@ -153,15 +154,7 @@ export default function LoginPage() {
             </label>
 
             <label className="flex flex-col gap-sm w-full">
-              <span className="flex items-center justify-between">
-                <span className="font-label text-label-md text-light-on-surface">Password</span>
-                <a
-                  href="#forgot-password"
-                  className="font-label text-label-md text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change"
-                >
-                  Forgot password?
-                </a>
-              </span>
+              <span className="font-label text-label-md text-light-on-surface">Password</span>
               <input
                 type="password"
                 required
@@ -187,15 +180,6 @@ export default function LoginPage() {
               {pending ? <span role="status">Signing in…</span> : 'Log In'}
             </button>
           </form>
-
-          <footer className="pt-md border-t border-light-outline text-center">
-            <p className="font-body text-body-sm text-light-on-surface-variant">
-              Don&apos;t have an account?
-              <a href="#signup" className="font-label text-light-on-surface hover:underline ml-xs">
-                Sign up
-              </a>
-            </p>
-          </footer>
         </div>
       </section>
     </main>

@@ -45,7 +45,7 @@ describe('settings page — LLM API key modal (issue #42, keeps the #9 contracts
     vi.unstubAllGlobals();
   });
 
-  it('renders the Settings dialog with the design copy and a masked key input', () => {
+  it('renders the Settings dialog with the #9 DoD storage-policy copy and a masked key input', () => {
     render(<SettingsPage />);
 
     const dialog = screen.getByRole('dialog', { name: /llm api key/i });
@@ -54,7 +54,12 @@ describe('settings page — LLM API key modal (issue #42, keeps the #9 contracts
     const input = screen.getByLabelText('API Key') as HTMLInputElement;
     expect(dialog.contains(input)).toBe(true);
     expect(input.getAttribute('type')).toBe('password');
-    expect(screen.getByText(/never sent to our servers/i)).toBeTruthy();
+    // The #9 DoD copy states where the key lives and when it dies — verbatim.
+    expect(screen.getByText(/stored only in this browser tab's sessionStorage/i)).toBeTruthy();
+    expect(screen.getByText(/never on our servers/i)).toBeTruthy();
+    expect(screen.getByText(/x-llm-api-key header/i)).toBeTruthy();
+    expect(screen.getByText(/Remove key deletes it immediately/i)).toBeTruthy();
+    expect(screen.getByText(/closing this tab also erases it/i)).toBeTruthy();
     expect(screen.getByText(/api key required to use ai features/i)).toBeTruthy();
   });
 
@@ -68,12 +73,19 @@ describe('settings page — LLM API key modal (issue #42, keeps the #9 contracts
     expect(input.getAttribute('type')).toBe('password');
   });
 
-  it('a typed key flips the indicator from required to valid', () => {
+  it('a typed draft never claims validity — only a saved key shows "Key saved"', () => {
     render(<SettingsPage />);
 
     expect(screen.getByText(/api key required to use ai features/i)).toBeTruthy();
     fireEvent.change(screen.getByLabelText('API Key'), { target: { value: TEST_KEY } });
-    expect(screen.getByText(/api key is valid/i)).toBeTruthy();
+    // Validity is unknowable client-side (#9 forbids fetch-on-save): a typed
+    // draft must not flip to a green "valid" state.
+    expect(screen.queryByText(/api key is valid/i)).toBeNull();
+    expect(screen.queryByText(/key saved/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /save key/i }));
+    expect(screen.getByText(/key saved/i)).toBeTruthy();
+    expect(screen.queryByText(/api key is valid/i)).toBeNull();
   });
 
   it('saving stores the key in sessionStorage only — not localStorage, not cookies, no fetch', () => {

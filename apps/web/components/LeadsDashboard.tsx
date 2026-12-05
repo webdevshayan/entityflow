@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { resolveLeads } from '@/lib/ai';
 import { fetchLeads, type LeadsEnvelope } from '@/lib/leads';
+import { Icon } from '@/components/icons';
 
 type DashboardStatus = 'loading' | 'ready' | 'empty' | 'error';
 
@@ -52,6 +53,14 @@ export function LeadsDashboard({ filter = '' }: { filter?: string }) {
   useEffect(() => {
     void load(1);
   }, [load]);
+
+  // Selections must not outlive the rows they came from: after a filter
+  // change the previously selected ids can be hidden, so "{n} selected"
+  // would exceed the visible rows and Resolve would submit records the
+  // user cannot see. Reset the selection whenever the filter changes.
+  useEffect(() => {
+    setSelected(new Set());
+  }, [filter]);
 
   const rows = (envelope?.data ?? []).filter((lead) => matchesFilter(lead, filter));
   const allSelected = rows.length > 0 && rows.every((lead) => selected.has(lead.id));
@@ -107,9 +116,7 @@ export function LeadsDashboard({ filter = '' }: { filter?: string }) {
             disabled={resolving}
             className="inline-flex items-center justify-center gap-sm h-[32px] px-md rounded-sm bg-light-primary text-light-on-primary font-label text-label-md hover:opacity-90 disabled:opacity-60 transition-opacity duration-state-change"
           >
-            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-              join_full
-            </span>
+            <Icon name="join_full" className="w-[16px] h-[16px]" />
             {resolving ? 'Resolving…' : 'Resolve duplicates'}
           </button>
         </div>
@@ -284,12 +291,7 @@ function LoadingSkeleton() {
 function EmptyState({ onImport }: { onImport: () => void }) {
   return (
     <div className="bg-light-surface border border-light-outline rounded p-xl flex flex-col items-center justify-center gap-md text-center">
-      <span
-        className="material-symbols-outlined text-[32px] text-light-on-surface-variant"
-        aria-hidden="true"
-      >
-        folder
-      </span>
+      <Icon name="folder" className="w-[32px] h-[32px] text-light-on-surface-variant" />
       <p className="font-body text-body-md text-light-on-surface">
         No leads yet. Import a CSV or add your first lead to see it here.
       </p>
@@ -298,9 +300,7 @@ function EmptyState({ onImport }: { onImport: () => void }) {
         onClick={onImport}
         className="inline-flex items-center justify-center gap-sm h-[40px] px-md rounded-sm bg-light-primary text-light-on-primary font-label text-label-lg hover:opacity-90 transition-opacity duration-state-change"
       >
-        <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-          add
-        </span>
+        <Icon name="add" className="w-[18px] h-[18px]" />
         Add leads
       </button>
     </div>
@@ -310,9 +310,7 @@ function EmptyState({ onImport }: { onImport: () => void }) {
 function ErrorState({ page, onRetry }: { page: number; onRetry: () => void }) {
   return (
     <div className="bg-light-surface border border-light-outline rounded p-xl flex flex-col items-center justify-center gap-md text-center">
-      <span className="material-symbols-outlined text-[32px] text-error" aria-hidden="true">
-        warning
-      </span>
+      <Icon name="warning" className="w-[32px] h-[32px] text-error" />
       <p className="font-body text-body-md text-light-on-surface">
         Something went wrong loading page {page}. Your data is safe — please retry.
       </p>
@@ -321,9 +319,7 @@ function ErrorState({ page, onRetry }: { page: number; onRetry: () => void }) {
         onClick={onRetry}
         className="inline-flex items-center justify-center gap-sm h-[40px] px-md rounded-sm border border-light-outline bg-light-surface text-light-on-surface font-label text-label-lg hover:bg-light-surface-container transition-colors duration-state-change"
       >
-        <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-          refresh
-        </span>
+        <Icon name="refresh" className="w-[18px] h-[18px]" />
         Retry
       </button>
     </div>

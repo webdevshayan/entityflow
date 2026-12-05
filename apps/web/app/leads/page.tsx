@@ -7,6 +7,7 @@ import { AppShell } from '@/components/AppShell';
 import { AddLeadModal } from '@/components/AddLeadModal';
 import ChatDrawer from '@/components/ChatDrawer';
 import { LeadsDashboard } from '@/components/LeadsDashboard';
+import { Icon } from '@/components/icons';
 
 /**
  * The leads workspace (issue #42, `entityflow_leads_dashboard`): the app
@@ -25,12 +26,10 @@ export default function LeadsPage() {
       searchSlot={
         <label className="relative flex items-center w-full max-w-md">
           <span className="sr-only">Search leads</span>
-          <span
-            aria-hidden="true"
-            className="material-symbols-outlined text-[18px] text-light-on-surface-variant absolute left-md pointer-events-none"
-          >
-            search
-          </span>
+          <Icon
+            name="search"
+            className="w-[18px] h-[18px] text-light-on-surface-variant absolute left-md pointer-events-none"
+          />
           <input
             type="search"
             placeholder="Search leads, companies, or emails..."
@@ -47,9 +46,7 @@ export default function LeadsPage() {
             onClick={() => setAdding(true)}
             className="inline-flex items-center justify-center gap-sm h-[40px] px-md rounded-sm bg-light-primary text-light-on-primary font-label text-label-lg hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary focus-visible:ring-offset-2 transition-opacity duration-state-change"
           >
-            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-              add
-            </span>
+            <Icon name="add" className="w-[18px] h-[18px]" />
             Add Lead
           </button>
           <button
@@ -58,9 +55,7 @@ export default function LeadsPage() {
             onClick={() => setAssistantOpen(true)}
             className="inline-flex items-center justify-center w-[40px] h-[40px] rounded-sm border border-light-outline bg-light-surface text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change"
           >
-            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-              support_agent
-            </span>
+            <Icon name="support_agent" className="w-[18px] h-[18px]" />
           </button>
         </>
       }

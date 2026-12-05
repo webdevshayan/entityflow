@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 
 import { ResolutionView } from '@/components/ResolutionView';
+import { Icon } from '@/components/icons';
 
 export const metadata: Metadata = {
   title: 'Duplicate Resolution — EntityFlow',
@@ -22,9 +23,7 @@ export default function ResolvePage() {
             href="/leads"
             className="inline-flex items-center gap-xs text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change"
           >
-            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-              arrow_back
-            </span>
+            <Icon name="arrow_back" className="w-[18px] h-[18px]" />
             <span className="font-label text-label-lg">Leads</span>
           </Link>
           <span className="text-light-outline">/</span>

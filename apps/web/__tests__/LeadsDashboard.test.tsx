@@ -137,6 +137,25 @@ describe('LeadsDashboard', () => {
     expect(JSON.parse(String(init.body))).toEqual({ lead_ids: ['lead_1', 'lead_2'] });
   });
 
+  it('changing the filter clears a stale selection so hidden rows are never submitted', async () => {
+    fetchMock.mockResolvedValue(okResponse(apiEnvelope([ada, grace])));
+
+    const view = render(<LeadsDashboard filter="" />);
+    await screen.findByText('Ada Lovelace');
+
+    fireEvent.click(screen.getByLabelText('Select Ada Lovelace'));
+    fireEvent.click(screen.getByLabelText('Select Grace Hopper'));
+    expect(screen.getByText(/2 selected/i)).toBeTruthy();
+
+    // The parent filters client-side; the previous selection must not
+    // survive rows the user can no longer see.
+    view.rerender(<LeadsDashboard filter="grace" />);
+
+    expect(screen.queryByText(/\d+ selected/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: /resolve duplicates/i })).toBeNull();
+    expect((screen.getByLabelText('Select Grace Hopper') as HTMLInputElement).checked).toBe(false);
+  });
+
   it('search filter: rows whose fields do not match the query are hidden client-side', async () => {
     fetchMock.mockResolvedValue(okResponse(apiEnvelope([ada, grace])));
 

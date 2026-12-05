@@ -115,12 +115,14 @@ describe('leads page — Stitch app shell (issue #42)', () => {
     });
   });
 
-  it('avatar menu links to the LLM API Keys settings and Log Out clears the session', async () => {
+  it('account menu links to the LLM API Keys settings and Log Out clears the session', async () => {
     sessionStorage.setItem('ef_jwt', 'test-jwt');
     render(<LeadsPage />);
     await screen.findByText('Ada Lovelace');
 
-    fireEvent.click(screen.getByRole('button', { name: /alex chen/i }));
+    // The trigger is a neutral Account control — the shell has no identity
+    // data, so no persona is rendered.
+    fireEvent.click(screen.getByRole('button', { name: /account/i }));
 
     const keysLink = screen.getByRole('link', { name: /llm api keys/i });
     expect(keysLink.getAttribute('href')).toBe('/settings');
@@ -128,6 +130,23 @@ describe('leads page — Stitch app shell (issue #42)', () => {
     fireEvent.click(screen.getByRole('button', { name: /log out/i }));
     await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/login'));
     expect(sessionStorage.getItem('ef_jwt')).toBeNull();
+  });
+
+  it('account menu closes on Escape and no hardcoded persona is rendered', async () => {
+    sessionStorage.setItem('ef_jwt', 'test-jwt');
+    render(<LeadsPage />);
+    await screen.findByText('Ada Lovelace');
+
+    fireEvent.click(screen.getByRole('button', { name: /account/i }));
+    expect(screen.getByRole('link', { name: /llm api keys/i })).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('link', { name: /llm api keys/i })).toBeNull();
+
+    // The old hardcoded identity and workspace name must not come back.
+    expect(screen.queryByText(/alex chen/i)).toBeNull();
+    expect(screen.queryByText(/acme ai/i)).toBeNull();
+    expect(screen.getByText(/entityflow workspace/i)).toBeTruthy();
   });
 
   it('the AI Assistant drawer opens from the top bar and closes again', async () => {

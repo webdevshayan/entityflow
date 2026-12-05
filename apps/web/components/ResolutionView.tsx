@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 
+import { Icon } from '@/components/icons';
 import {
   dismissSuggestion,
   fetchLead,
@@ -14,9 +15,6 @@ import {
 
 const cardClasses =
   'h-full bg-light-surface border border-light-outline rounded p-lg shadow-[0_1px_2px_rgba(0,0,0,0.04)] flex flex-col gap-md';
-
-const radioRow =
-  'flex items-center gap-sm p-sm rounded-sm border border-light-outline hover:bg-light-surface-container cursor-pointer';
 
 const primaryButton =
   'inline-flex items-center justify-center w-full h-[40px] px-md rounded-sm bg-light-primary text-light-on-primary font-label text-label-lg hover:opacity-90 disabled:opacity-60 transition-opacity duration-state-change';
@@ -35,9 +33,10 @@ interface LeadPair {
  * The duplicate-resolution review view (issue #42) per the
  * `entityflow_duplicate_resolution` Stitch design, closing the #39 UI gap:
  * pending suggestions from the #41 API are reviewed one at a time — original
- * record vs AI-suggested match, confidence badge, Merge Records (applies the
- * dedup server-side) and Ignore (dismisses) — with conflicting fields laid
- * out underneath for the human decision record.
+ * record vs AI-suggested match, confidence badge, Merge Records (marks the
+ * suggestion merged; the first record becomes canonical) and Ignore
+ * (dismisses) — with the conflicting fields laid out read-only underneath:
+ * the #41 API takes no field selection, so the view must not promise one.
  */
 export function ResolutionView() {
   const [phase, setPhase] = useState<Phase>('loading');
@@ -160,9 +159,7 @@ export function ResolutionView() {
   if (phase === 'error') {
     return (
       <div className="bg-light-surface border border-light-outline rounded p-xl flex flex-col items-center gap-md text-center">
-        <span className="material-symbols-outlined text-[32px] text-error" aria-hidden="true">
-          warning
-        </span>
+        <Icon name="warning" className="w-[32px] h-[32px] text-error" />
         <p className="font-body text-body-md text-light-on-surface">{error}</p>
         <button type="button" onClick={() => void loadQueue()} className={tertiaryButton}>
           Retry
@@ -174,9 +171,7 @@ export function ResolutionView() {
   if (phase === 'empty') {
     return (
       <div className="bg-light-surface border border-light-outline rounded p-xl flex flex-col items-center gap-md text-center">
-        <span className="material-symbols-outlined text-[32px] text-success" aria-hidden="true">
-          check_circle
-        </span>
+        <Icon name="check_circle" className="w-[32px] h-[32px] text-success" />
         <p className="font-body text-body-md text-light-on-surface">
           No pending duplicates. Run Resolve again from the Leads table to check for new clusters.
         </p>
@@ -310,6 +305,9 @@ const CONFLICT_FIELDS: Array<{ key: 'name' | 'company' | 'email'; label: string 
 /**
  * The design's "Conflicting Fields" table: one row per field whose canonical
  * value is contested between the two records; identical fields are skipped.
+ * Read-only by design: the #41 API takes no field selection on merge (the
+ * first record becomes canonical), so selectable radios would promise a
+ * choice the API cannot honor.
  */
 function ConflictingFields({
   original,
@@ -327,15 +325,21 @@ function ConflictingFields({
     return null;
   }
 
+  // Row captions stay visible on narrow viewports where the three-column
+  // grid stacks; on desktop they are sr-only (the hint above and the split
+  // view's Original/AI Suggested headers carry the orientation).
+  const columnLabel =
+    'font-label text-label-sm text-light-on-surface-variant uppercase tracking-wide md:sr-only';
+
   return (
     <section
       aria-label="Conflicting fields"
       className="bg-light-surface border border-light-outline rounded overflow-hidden"
     >
-      <header className="px-lg py-md border-b border-light-outline bg-light-background flex items-center justify-between">
+      <header className="px-lg py-md border-b border-light-outline bg-light-background flex items-center justify-between gap-sm">
         <h2 className="font-title text-title-md text-light-on-surface">Conflicting Fields</h2>
-        <span className="font-body text-body-sm text-light-on-surface-variant">
-          Select the canonical value for each field
+        <span className="font-body text-body-sm text-light-on-surface-variant text-right">
+          Read-only — the first record becomes canonical on merge
         </span>
       </header>
 
@@ -343,25 +347,20 @@ function ConflictingFields({
         {conflicts.map(({ key, label }) => (
           <div
             key={key}
-            className="grid grid-cols-1 md:grid-cols-[200px_1fr_1fr] items-center gap-md px-lg py-md"
+            className="grid grid-cols-1 md:grid-cols-[200px_1fr_1fr] items-start gap-md px-lg py-md"
           >
-            <span className="font-label text-label-lg text-light-on-surface">{label}</span>
-            {[
-              { value: original[key], defaultChecked: true },
-              { value: suggested[key], defaultChecked: false },
-            ].map(({ value, defaultChecked }) => (
-              <label key={String(value)} className={radioRow}>
-                <input
-                  type="radio"
-                  name={`conflict-${key}`}
-                  value={value}
-                  defaultChecked={defaultChecked}
-                  aria-label={value}
-                  className="w-4 h-4 text-light-primary border-light-outline focus:ring-light-primary"
-                />
-                <span className="font-body text-body-md text-light-on-surface">{value}</span>
-              </label>
-            ))}
+            <div className="flex flex-col gap-xs">
+              <span className={`${columnLabel}`}>Field</span>
+              <span className="font-label text-label-lg text-light-on-surface">{label}</span>
+            </div>
+            <div className="flex flex-col gap-xs">
+              <span className={columnLabel}>First record — canonical on merge</span>
+              <span className="font-body text-body-md text-light-on-surface">{original[key]}</span>
+            </div>
+            <div className="flex flex-col gap-xs">
+              <span className={columnLabel}>Suggested match</span>
+              <span className="font-body text-body-md text-light-on-surface">{suggested[key]}</span>
+            </div>
           </div>
         ))}
       </div>

@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { ApiError } from '@/lib/api';
 import { tenantAuthHeaders } from '@/lib/leads';
+import { Icon } from '@/components/icons';
 
 const fieldClasses =
   'h-[40px] w-full px-md rounded-sm bg-light-surface text-light-on-surface placeholder:text-light-on-surface-variant border border-light-outline font-body text-body-md focus:outline-none focus:border-2 focus:border-light-primary focus:ring-0 transition-colors duration-state-change';
@@ -14,7 +15,8 @@ const networkError = 'Unable to add the lead — please try again.';
  * The dashboard's "Add Lead" action (issue #42, top bar per the Stitch
  * design): a standard modal over the workspace that POSTs the new record to
  * POST /api/leads (issue #4 contract) and closes on success — the table
- * refreshes through the caller.
+ * refreshes through the caller. Focus is trapped inside the dialog (initial
+ * focus lands on the first field, Tab wraps) and Escape still closes.
  */
 export function AddLeadModal({
   onClose,
@@ -28,11 +30,38 @@ export function AddLeadModal({
   const [email, setEmail] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const dialogRef = useRef<HTMLElement>(null);
+  const firstFieldRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    // Move initial focus into the dialog so keyboard users do not start
+    // behind the overlay.
+    firstFieldRef.current?.focus();
+
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onClose();
+        return;
+      }
+      if (event.key !== 'Tab') {
+        return;
+      }
+      // Minimal focus trap: wrap Tab at the dialog's focusable edges.
+      const focusables = dialogRef.current?.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select, textarea',
+      );
+      if (!focusables || focusables.length === 0) {
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || !dialogRef.current?.contains(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -82,6 +111,7 @@ export function AddLeadModal({
     <div className="fixed inset-0 z-30 flex items-center justify-center p-lg">
       <div aria-hidden="true" className="absolute inset-0 bg-light-primary/50" onClick={onClose} />
       <section
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="Add lead"
@@ -95,7 +125,7 @@ export function AddLeadModal({
             onClick={onClose}
             className="inline-flex items-center justify-center w-[32px] h-[32px] rounded-sm text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change"
           >
-            <span className="material-symbols-outlined text-[18px]">close</span>
+            <Icon name="close" className="w-[18px] h-[18px]" />
           </button>
         </header>
 
@@ -106,6 +136,7 @@ export function AddLeadModal({
               <input
                 type="text"
                 required
+                ref={firstFieldRef}
                 value={name}
                 onChange={(event) => setName(event.target.value)}
                 className={fieldClasses}

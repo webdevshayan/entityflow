@@ -121,7 +121,7 @@ describe('duplicate resolution page (issue #42, closes the #39 UI gap)', () => {
 
     expect(screen.getByRole('heading', { name: /duplicate resolution/i })).toBeTruthy();
     expect(await screen.findByText(/1 of 2 pending/i)).toBeTruthy();
-    // Company and email values also appear as conflicting-field radio labels,
+    // Record values also appear in the conflicting-fields comparison rows,
     // so assert on the multiplicity instead of uniqueness.
     expect(screen.getAllByText('John Smith').length).toBeGreaterThan(0);
     expect((await screen.findAllByText('Acme Corp')).length).toBeGreaterThan(0);
@@ -135,25 +135,28 @@ describe('duplicate resolution page (issue #42, closes the #39 UI gap)', () => {
     expect(screen.getByRole('link', { name: /leads/i }).getAttribute('href')).toBe('/leads');
   });
 
-  it('conflicting fields: differing fields render radio rows, identical fields are skipped', async () => {
+  it('conflicting fields: differing fields render a read-only comparison, identical fields are skipped', async () => {
     fetchMock = standardFetch([sugA]);
 
     render(<ResolutionPage />);
     await screen.findByText('87% Match');
 
     // Name (John Smith vs J. Smith), Company and Email all differ -> 3 rows.
-    expect(await screen.findByRole('radio', { name: 'John Smith' })).toBeTruthy();
     expect(screen.getByText(/conflicting fields/i)).toBeTruthy();
-    expect(screen.getByRole('radio', { name: 'J. Smith' })).toBeTruthy();
-    expect(screen.getByRole('radio', { name: 'Acme Corp' })).toBeTruthy();
-    expect(screen.getByRole('radio', { name: 'Acme Corporation' })).toBeTruthy();
-    expect(screen.getByRole('radio', { name: 'john@acme.com' })).toBeTruthy();
+    expect(screen.getByText('Full Name')).toBeTruthy();
+    expect(screen.getByText('Company Name')).toBeTruthy();
+    expect(screen.getByText('Email')).toBeTruthy();
+    // Both contested values appear (split view + comparison rows), so assert
+    // on multiplicity.
+    expect((await screen.findAllByText('J. Smith')).length).toBeGreaterThan(1);
+    expect((await screen.findAllByText('j.smith@acme.com')).length).toBeGreaterThan(1);
 
-    // Selecting the suggested company is a local, radio-level choice.
-    fireEvent.click(screen.getByRole('radio', { name: 'Acme Corporation' }));
+    // Read-only: the #41 merge API takes no field selection (the first
+    // record becomes canonical), so no radios may be rendered.
+    expect(screen.queryByRole('radio')).toBeNull();
     expect(
-      (screen.getByRole('radio', { name: 'Acme Corporation' }) as HTMLInputElement).checked,
-    ).toBe(true);
+      screen.getByText(/read-only . the first record becomes canonical on merge/i),
+    ).toBeTruthy();
   });
 
   it('Merge Records retires the suggestion and advances to the next pending conflict', async () => {

@@ -3,6 +3,7 @@
 import { useCallback, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 
 import { LeadsUploadError, uploadLeadsCsv, type UploadReport } from '@/lib/leadsUpload';
+import { Icon } from '@/components/icons';
 
 type UploadPhase = 'idle' | 'rejected' | 'uploading' | 'done' | 'error';
 
@@ -99,12 +100,7 @@ export function CsvUpload() {
           onDrop={onDrop}
           className="min-h-[200px] w-full rounded border-2 border-dashed border-light-outline bg-light-background flex flex-col items-center justify-center gap-sm p-lg text-center cursor-pointer hover:border-light-primary transition-colors duration-state-change disabled:cursor-progress"
         >
-          <span
-            className="material-symbols-outlined text-[24px] text-light-on-surface-variant"
-            aria-hidden="true"
-          >
-            upload_file
-          </span>
+          <Icon name="upload_file" className="w-[24px] h-[24px] text-light-on-surface-variant" />
           <span className="font-label text-label-lg text-light-on-surface">
             Drag and drop your CSV here, or click to browse.
           </span>
@@ -157,19 +153,12 @@ export function CsvUpload() {
             <li className="flex items-center justify-between px-md py-sm bg-light-surface">
               <div className="flex items-center gap-sm">
                 {uploading ? (
-                  <span
-                    className="material-symbols-outlined text-[18px] text-light-primary animate-spin"
-                    aria-hidden="true"
-                  >
-                    progress_activity
-                  </span>
+                  <Icon
+                    name="progress_activity"
+                    className="w-[18px] h-[18px] text-light-primary animate-spin"
+                  />
                 ) : (
-                  <span
-                    className="material-symbols-outlined text-[18px] text-success"
-                    aria-hidden="true"
-                  >
-                    check_circle
-                  </span>
+                  <Icon name="check_circle" className="w-[18px] h-[18px] text-success" />
                 )}
                 <span className="font-body text-body-md text-light-on-surface">
                   {selection.label}

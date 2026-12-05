@@ -6,10 +6,11 @@
 // failed optimistic message (never dropped) and surface a Retry action that
 // re-sends the same message with the same history. The BYOK key from #9
 // reaches the API only as the X-LLM-API-Key header — see lib/chat.ts.
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { getLlmKey } from '@/lib/byok';
 import { streamChat, type ChatTurn } from '@/lib/chat';
+import { Icon } from '@/components/icons';
 
 interface ChatMessage {
   id: number;
@@ -26,7 +27,14 @@ export default function ChatDrawer({ onClose }: { onClose?: () => void }) {
   const nextId = useRef(1);
   const assistantId = useRef<number | null>(null);
 
-  const connected = getLlmKey() !== null;
+  // Read the BYOK key in an effect, not at render top level: getLlmKey
+  // touches sessionStorage, which only exists client-side — keeping the
+  // read out of the render body means a future SSR/prerender pass cannot
+  // crash the drawer.
+  const [connected, setConnected] = useState(false);
+  useEffect(() => {
+    setConnected(getLlmKey() !== null);
+  }, []);
 
   // One assistant reply streams into a single turn: the first delta creates
   // it, every following delta appends to it.
@@ -131,9 +139,7 @@ export default function ChatDrawer({ onClose }: { onClose?: () => void }) {
           onClick={() => onClose?.()}
           className="inline-flex items-center justify-center w-[32px] h-[32px] rounded-sm text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change"
         >
-          <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-            close
-          </span>
+          <Icon name="close" className="w-[18px] h-[18px]" />
         </button>
       </header>
 
@@ -225,9 +231,7 @@ export default function ChatDrawer({ onClose }: { onClose?: () => void }) {
             disabled={thinking || draft.trim() === ''}
             className="inline-flex items-center justify-center w-[40px] h-[40px] shrink-0 rounded-sm bg-light-primary text-light-on-primary hover:opacity-90 disabled:opacity-40 transition-opacity duration-state-change"
           >
-            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-              arrow_upward
-            </span>
+            <Icon name="arrow_upward" className="w-[18px] h-[18px]" />
           </button>
         </form>
       </footer>

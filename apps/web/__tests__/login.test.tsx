@@ -55,6 +55,21 @@ describe('login page', () => {
     expect(screen.getByRole('button', { name: /log in/i })).toBeTruthy();
   });
 
+  it('ships no unverifiable compliance claims and no dead anchor links', () => {
+    render(<LoginPage />);
+
+    // "SOC2 Type II Certified" and "EntityFlow Enterprise v2.4" were the
+    // old footer claims — nothing certifies the product yet, so the footer
+    // is now a plain copyright line.
+    expect(screen.queryByText(/soc2/i)).toBeNull();
+    expect(screen.queryByText(/certified/i)).toBeNull();
+    expect(screen.queryByText(/enterprise v/i)).toBeNull();
+    // Dead in-page anchors: forgot-password / signup routes do not exist.
+    expect(screen.queryByText(/forgot password/i)).toBeNull();
+    expect(screen.queryByText(/sign up/i)).toBeNull();
+    expect(document.querySelectorAll('a[href^="#"]').length).toBe(0);
+  });
+
   it('posts the entered credentials to /api/auth/login', async () => {
     fetchMock.mockResolvedValue(jsonBody({ token: 'jwt-token' }, 200));
     render(<LoginPage />);
