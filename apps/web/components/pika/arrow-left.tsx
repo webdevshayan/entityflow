@@ -1,4 +1,4 @@
-export function ChevronRightIcon(props: React.JSX.IntrinsicElements['svg']) {
+export function ArrowLeftIcon(props: React.JSX.IntrinsicElements['svg']) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -13,7 +13,7 @@ export function ChevronRightIcon(props: React.JSX.IntrinsicElements['svg']) {
         strokeLinecap="round"
         strokeLinejoin="round"
         strokeWidth="2"
-        d="M10 8.14a20.4 20.4 0 0 1 3.894 3.701.47.47 0 0 1 0 .596A20.4 20.4 0 0 1 10 16.139"
+        d="M9.83 6a30.2 30.2 0 0 0-5.62 5.406A.95.95 0 0 0 4 12m5.83 6a30.2 30.2 0 0 1-5.62-5.406A.95.95 0 0 1 4 12m0 0h16"
         fill="none"
       />
     </svg>

@@ -1,4 +1,4 @@
-export function PlusCircleIcon(props: React.JSX.IntrinsicElements['svg']) {
+export function PlusIcon(props: React.JSX.IntrinsicElements['svg']) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -13,7 +13,7 @@ export function PlusCircleIcon(props: React.JSX.IntrinsicElements['svg']) {
         strokeLinecap="round"
         strokeLinejoin="round"
         strokeWidth="2"
-        d="M12 15v-3m0 0V9m0 3H9m3 0h3m6.15 0a9.15 9.15 0 1 1-18.3 0 9.15 9.15 0 0 1 18.3 0Z"
+        d="M12 19v-7m0 0V5m0 7H5m7 0h7"
         fill="none"
       />
     </svg>
