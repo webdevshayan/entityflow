@@ -2,11 +2,12 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { clearToken } from '@/lib/auth';
 
 import { EntityFlowMark } from '@/components/EntityFlowMark';
+import { Icon } from '@/components/icons';
 
 const navItem =
   'flex items-center gap-sm h-[36px] px-sm rounded-sm text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change';
@@ -15,8 +16,10 @@ const navItem =
  * Application chrome per the `entityflow_leads_dashboard` Stitch design
  * (issue #42): the fixed 240px sidebar with the EntityFlow wordmark and
  * navigation, plus the 64px top bar. Search and page actions are slots the
- * page fills; the avatar menu is part of the shell and carries the LLM API
- * Keys entry point and Log Out.
+ * page fills; the account menu is part of the shell and carries the LLM API
+ * Keys entry point and Log Out. It closes on outside pointer-down or Escape,
+ * and the trigger is a neutral Account control — the shell has no identity
+ * data to show, so none is invented.
  */
 export function AppShell({
   searchSlot,
@@ -29,6 +32,36 @@ export function AppShell({
 }) {
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // Close the menu on outside pointer-down or Escape. The menu is generic
+  // shell chrome — no hardcoded user persona behind it.
+  useEffect(() => {
+    if (!menuOpen) {
+      return;
+    }
+    const onPointerDown = (event: MouseEvent | TouchEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('touchstart', onPointerDown);
+    // Key events bubble to window from any focused element, so the window
+    // listener catches Escape wherever focus sits.
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('touchstart', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
 
   const logOut = () => {
     clearToken();
@@ -52,29 +85,24 @@ export function AppShell({
               aria-current="page"
               className={`${navItem} bg-light-surface-container text-light-on-surface font-label`}
             >
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                group
-              </span>
+              <Icon name="group" className="w-[18px] h-[18px]" />
               <span className="font-label text-label-lg">Leads</span>
             </Link>
             <Link href="/leads/upload" className={navItem}>
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                upload_file
-              </span>
+              <Icon name="upload_file" className="w-[18px] h-[18px]" />
               <span className="font-label text-label-lg">Upload</span>
             </Link>
             <Link href="/settings" className={navItem}>
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                settings
-              </span>
+              <Icon name="settings" className="w-[18px] h-[18px]" />
               <span className="font-label text-label-lg">Settings</span>
             </Link>
           </nav>
         </div>
 
-        <div className="px-sm py-sm border-t border-light-outline flex items-center justify-between">
-          <span className="font-label text-label-md text-light-on-surface-variant">Workspace</span>
-          <span className="font-label text-label-md text-light-on-surface">Acme AI</span>
+        <div className="px-sm py-sm border-t border-light-outline">
+          <span className="font-label text-label-md text-light-on-surface-variant">
+            EntityFlow workspace
+          </span>
         </div>
       </aside>
 
@@ -83,7 +111,7 @@ export function AppShell({
           {searchSlot}
           <div className="flex items-center gap-md shrink-0">
             {actionsSlot}
-            <div className="relative">
+            <div ref={menuRef} className="relative">
               <button
                 type="button"
                 aria-haspopup="true"
@@ -91,18 +119,14 @@ export function AppShell({
                 onClick={() => setMenuOpen((open) => !open)}
                 className="flex items-center gap-sm h-[40px] px-sm rounded-sm border border-light-outline bg-light-surface hover:bg-light-surface-container transition-colors duration-state-change"
               >
-                <span className="w-6 h-6 rounded-full bg-light-primary text-light-on-primary flex items-center justify-center font-label text-label-md">
-                  AC
-                </span>
+                <Icon name="group" className="w-[16px] h-[16px] text-light-on-surface-variant" />
                 <span className="font-label text-label-md text-light-on-surface hidden sm:inline">
-                  Alex Chen
+                  Account
                 </span>
-                <span
-                  className="material-symbols-outlined text-[16px] text-light-on-surface-variant"
-                  aria-hidden="true"
-                >
-                  expand_more
-                </span>
+                <Icon
+                  name="expand_more"
+                  className="w-[16px] h-[16px] text-light-on-surface-variant"
+                />
               </button>
               {menuOpen && (
                 <div className="absolute right-0 mt-sm w-48 bg-light-surface border border-light-outline rounded shadow-[0_4px_12px_rgba(0,0,0,0.08)] py-xs z-20">

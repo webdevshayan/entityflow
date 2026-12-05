@@ -1,22 +1,12 @@
 /* EntityFlow global styles (issue #42). The Stitch design system lives in
- * tailwind.config.ts; this file only carries the font wiring and the icon
- * font baseline from the designs. */
-
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap');
-@import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=block');
+ * tailwind.config.ts. Fonts are self-hosted through app/fonts.ts
+ * (next/font/local): Inter ships as a vendored same-origin variable woff2, so
+ * the production CSP (`style-src 'self' 'unsafe-inline'; font-src 'self'
+ * data:`) needs no third-party exemptions — the Google Fonts @import this
+ * file used to carry was refused by that CSP in production, silently falling
+ * back to system sans. Icons are inline SVG (components/icons.tsx), not an
+ * icon font. */
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
-
-.material-symbols-outlined {
-  display: inline-block;
-  width: 1em;
-  height: 1em;
-  line-height: 1 !important;
-  box-sizing: content-box;
-  overflow: hidden;
-  white-space: nowrap;
-  direction: ltr;
-  vertical-align: middle;
-}

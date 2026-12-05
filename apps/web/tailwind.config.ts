@@ -59,11 +59,11 @@ const config: Config = {
         '2xl': '48px',
       },
       fontFamily: {
-        display: ['Inter', 'sans-serif'],
-        headline: ['Inter', 'sans-serif'],
-        title: ['Inter', 'sans-serif'],
-        body: ['Inter', 'sans-serif'],
-        label: ['Inter', 'sans-serif'],
+        display: ['var(--font-inter)', 'Inter', 'sans-serif'],
+        headline: ['var(--font-inter)', 'Inter', 'sans-serif'],
+        title: ['var(--font-inter)', 'Inter', 'sans-serif'],
+        body: ['var(--font-inter)', 'Inter', 'sans-serif'],
+        label: ['var(--font-inter)', 'Inter', 'sans-serif'],
       },
       fontSize: {
         'display-lg': [

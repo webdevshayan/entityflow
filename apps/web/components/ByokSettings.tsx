@@ -4,19 +4,34 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
 import { clearLlmKey, hasLlmKey, saveLlmKey } from '@/lib/byok';
+import { Icon } from '@/components/icons';
 
 // Placeholder for a saved key. Deliberately NOT the key itself — the key
 // value must never appear in the DOM.
 const MASKED_KEY = '••••••••••••';
 
+// The #9 DoD requires copy that states plainly where the key lives and when
+// it is deleted — kept in one place so the promise and the behavior stay
+// glued together (restored verbatim from the pre-#42 component).
+const STORAGE_POLICY_COPY =
+  "Your key is stored only in this browser tab's sessionStorage — never on our servers — and is attached to AI requests as the X-LLM-API-Key header. Remove key deletes it immediately; closing this tab also erases it.";
+
 /**
  * LLM API key settings (issue #9), redesigned to the
  * `entityflow_api_key_settings` Stitch surface (issue #42): the Settings
  * modal over the dimmed workspace, the key input with a visibility toggle,
- * and the valid/required indicator. Security contracts unchanged: the key
+ * and the saved/required indicator. Security contracts unchanged: the key
  * lives in this tab's sessionStorage only, is never logged, never rendered
  * back into the DOM, and never sent anywhere except as the X-LLM-API-Key
  * header on AI calls.
+ *
+ * The storage-policy copy below is the #9 DoD requirement that glues the
+ * promise to the behavior — it states where the key lives and exactly when
+ * it is deleted, so it must not be shortened to "stored locally".
+ *
+ * The indicator is deliberately honest about validity: the key is never
+ * validated client-side (#9 forbids fetch-on-save), so a saved key reads
+ * "Key saved" — never "valid" — and the required hint stays until Save.
  */
 export function ByokSettings() {
   const router = useRouter();
@@ -61,7 +76,7 @@ export function ByokSettings() {
           onClick={close}
           className="inline-flex items-center justify-center w-[32px] h-[32px] rounded-sm text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change"
         >
-          <span className="material-symbols-outlined text-[18px]">close</span>
+          <Icon name="close" className="w-[18px] h-[18px]" />
         </button>
       </header>
 
@@ -69,8 +84,10 @@ export function ByokSettings() {
         <div className="flex flex-col gap-xs">
           <h2 className="font-title text-title-md text-light-on-surface">LLM API Key</h2>
           <p className="font-body text-body-sm text-light-on-surface-variant text-pretty">
-            Enter your OpenRouter or Gemini API key. It is stored locally in your browser and never
-            sent to our servers.
+            Enter your OpenRouter or Gemini API key.
+          </p>
+          <p className="font-body text-body-sm text-light-on-surface-variant text-pretty">
+            {STORAGE_POLICY_COPY}
           </p>
         </div>
 
@@ -87,7 +104,7 @@ export function ByokSettings() {
                 <span aria-hidden="true">{MASKED_KEY}</span>
               </p>
               <p className="font-body text-body-sm text-light-on-surface-variant">
-                Key saved in this browser tab.
+                Stored in this browser tab&apos;s sessionStorage.
               </p>
             </div>
           ) : (
@@ -107,25 +124,22 @@ export function ByokSettings() {
                 onClick={() => setVisible((state) => !state)}
                 className="absolute right-sm inline-flex items-center justify-center w-[32px] h-[32px] rounded-sm text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change"
               >
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                  {visible ? 'visibility_off' : 'visibility'}
-                </span>
+                <Icon
+                  name={visible ? 'visibility_off' : 'visibility'}
+                  className="w-[18px] h-[18px]"
+                />
               </button>
             </div>
           )}
 
-          {saved || draft.trim().length > 0 ? (
+          {saved ? (
             <p className="flex items-center gap-xs font-body text-body-sm text-success">
-              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                check_circle
-              </span>
-              <span>API key is valid</span>
+              <Icon name="check_circle" className="w-[16px] h-[16px]" />
+              <span>Key saved</span>
             </p>
           ) : (
             <p className="flex items-center gap-xs font-body text-body-sm text-error">
-              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                error
-              </span>
+              <Icon name="error" className="w-[16px] h-[16px]" />
               <span>API key required to use AI features</span>
             </p>
           )}
