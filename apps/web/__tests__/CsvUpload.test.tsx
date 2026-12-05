@@ -56,7 +56,7 @@ describe('CsvUpload', () => {
     render(<CsvUpload />);
 
     expect(dropZone()).toBeTruthy();
-    expect(screen.getByText(/drag & drop/i)).toBeTruthy();
+    expect(screen.getByText(/drag and drop/i)).toBeTruthy();
 
     fireEvent.click(dropZone());
 

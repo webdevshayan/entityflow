@@ -1,4 +1,4 @@
-export function ChevronLeftIcon(props: React.JSX.IntrinsicElements['svg']) {
+export function AlertCircleIcon(props: React.JSX.IntrinsicElements['svg']) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -13,7 +13,7 @@ export function ChevronLeftIcon(props: React.JSX.IntrinsicElements['svg']) {
         strokeLinecap="round"
         strokeLinejoin="round"
         strokeWidth="2"
-        d="M14.125 8.14a20.4 20.4 0 0 0-3.894 3.701.47.47 0 0 0 0 .596 20.4 20.4 0 0 0 3.894 3.702"
+        d="M12 12.624v-4M12 16zm9-4a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"
         fill="none"
       />
     </svg>

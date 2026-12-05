@@ -3,8 +3,7 @@
 import { useCallback, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 
 import { LeadsUploadError, uploadLeadsCsv, type UploadReport } from '@/lib/leadsUpload';
-
-import styles from './CsvUpload.module.css';
+import { Icon } from '@/components/icons';
 
 type UploadPhase = 'idle' | 'rejected' | 'uploading' | 'done' | 'error';
 
@@ -18,10 +17,13 @@ function isCsv(file: File): boolean {
 }
 
 /**
- * Dashboard drop zone (issue #7): uploads a leads CSV via
- * POST /api/leads/upload with drag-and-drop or click-to-browse. Loading,
- * success and error states are all local; server validation messages
- * (413/422) are surfaced verbatim and network failures offer Retry.
+ * The upload drop zone (issue #7), redesigned to the
+ * `entityflow_upload_leads` Stitch surface (issue #42): a dashed 2px drop
+ * zone with the design's copy, an alert for rejected files, and a processing
+ * queue listing the in-flight/finished import. The behavioral contract is
+ * unchanged: POST /api/leads/upload (multipart, "file" part), server
+ * validation messages (413/422) surfaced verbatim, network failures offer
+ * Retry.
  */
 export function CsvUpload() {
   const [phase, setPhase] = useState<UploadPhase>('idle');
@@ -83,59 +85,118 @@ export function CsvUpload() {
   };
 
   const uploading = phase === 'uploading';
+  const busy = uploading || phase === 'done';
 
   return (
-    <section className={styles.section}>
-      <h2>Import leads</h2>
-      <button
-        type="button"
-        className={uploading ? `${styles.zone} ${styles.zoneBusy}` : styles.zone}
-        aria-label="Upload CSV"
-        disabled={uploading}
-        onClick={openPicker}
-        onKeyDown={onKeyDown}
-        onDragOver={(event) => event.preventDefault()}
-        onDrop={onDrop}
-      >
-        <span className={styles.zoneTitle}>Drag &amp; drop your CSV here</span>
-        <span>or click to browse — the first column row must contain name and email.</span>
-      </button>
-      <input
-        ref={inputRef}
-        type="file"
-        accept=".csv,text/csv"
-        hidden
-        onChange={(event) => {
-          acceptFiles(event.target.files);
-          event.target.value = '';
-        }}
-      />
+    <section className="flex flex-col gap-md">
+      <div className="flex flex-col gap-sm">
+        <button
+          type="button"
+          aria-label="Upload CSV"
+          disabled={uploading}
+          onClick={openPicker}
+          onKeyDown={onKeyDown}
+          onDragOver={(event) => event.preventDefault()}
+          onDrop={onDrop}
+          className="min-h-[200px] w-full rounded border-2 border-dashed border-light-outline bg-light-background flex flex-col items-center justify-center gap-sm p-lg text-center cursor-pointer hover:border-light-primary transition-colors duration-state-change disabled:cursor-progress"
+        >
+          <Icon name="upload_file" className="w-[24px] h-[24px] text-light-on-surface-variant" />
+          <span className="font-label text-label-lg text-light-on-surface">
+            Drag and drop your CSV here, or click to browse.
+          </span>
+          <span className="font-body text-body-sm text-light-on-surface-variant">
+            UTF-8 encoded .csv files up to 5 MB
+          </span>
+        </button>
+        <input
+          ref={inputRef}
+          type="file"
+          accept=".csv,text/csv"
+          hidden
+          onChange={(event) => {
+            acceptFiles(event.target.files);
+            event.target.value = '';
+          }}
+        />
 
-      {uploading && selection && (
-        <p role="status" aria-live="polite">
-          Uploading {selection.label}…
-        </p>
-      )}
-      {selection && !uploading && <p className={styles.selection}>{selection.label}</p>}
-
-      {phase === 'rejected' && (
-        <p className={styles.alert} role="alert">
-          {message}
-        </p>
-      )}
-
-      {phase === 'done' && report && (
-        <div className={styles.report} role="status">
-          <p>
-            Imported {report.imported} leads. Skipped {report.skipped.length} rows.
+        {phase === 'rejected' && (
+          <p className="font-body text-body-sm text-error" role="alert">
+            {message}
           </p>
-        </div>
+        )}
+      </div>
+
+      {busy && selection && (
+        <section
+          aria-label="Processing queue"
+          className="flex flex-col gap-md pt-sm border-t border-light-outline"
+        >
+          <div className="flex flex-col gap-sm">
+            <div className="flex items-center justify-between">
+              <span className="font-label text-label-md text-light-on-surface">
+                Resolving entities...
+              </span>
+              {report && (
+                <span className="font-label text-label-md text-light-on-surface-variant tabular-nums">
+                  100%
+                </span>
+              )}
+            </div>
+            <div style={{ height: 2 }} className="w-full bg-light-outline overflow-hidden">
+              <div
+                className={`h-full bg-light-primary transition-all duration-surface-enter ${report ? 'w-full' : 'w-[40%]'}`}
+              />
+            </div>
+          </div>
+
+          <ul className="flex flex-col divide-y divide-light-outline border border-light-outline rounded-sm">
+            <li className="flex items-center justify-between px-md py-sm bg-light-surface">
+              <div className="flex items-center gap-sm">
+                {uploading ? (
+                  <Icon
+                    name="progress_activity"
+                    className="w-[18px] h-[18px] text-light-primary animate-spin"
+                  />
+                ) : (
+                  <Icon name="check_circle" className="w-[18px] h-[18px] text-success" />
+                )}
+                <span className="font-body text-body-md text-light-on-surface">
+                  {selection.label}
+                </span>
+              </div>
+              {uploading && (
+                <span
+                  role="status"
+                  className="font-label text-label-md text-light-on-surface-variant"
+                >
+                  Uploading…
+                </span>
+              )}
+              {phase === 'done' && report && (
+                <span className="font-label text-label-md text-success">
+                  Imported {report.imported}. Skipped {report.skipped.length}.
+                </span>
+              )}
+            </li>
+          </ul>
+        </section>
+      )}
+
+      {selection && !busy && phase !== 'rejected' && (
+        <p className="font-body text-body-sm text-light-on-surface-variant">{selection.label}</p>
       )}
 
       {phase === 'error' && (
-        <div className={styles.alert} role="alert">
-          <p>{message}</p>
-          <button type="button" onClick={() => selection && void upload(selection.file)}>
+        <div
+          className="bg-error-container text-on-error-container border border-light-outline rounded p-md flex flex-col gap-sm"
+          role="alert"
+        >
+          <p className="font-body text-body-sm">{message}</p>
+          <button
+            type="button"
+            onClick={() => selection && void upload(selection.file)}
+            className="self-start inline-flex items-center justify-center gap-sm h-[32px] px-md rounded-sm border border-light-outline bg-light-surface text-light-on-surface font-label text-label-md hover:bg-light-surface-container transition-colors duration-state-change"
+          >
             Retry upload
           </button>
         </div>

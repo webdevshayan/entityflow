@@ -1,0 +1,12 @@
+/* EntityFlow global styles (issue #42). The Stitch design system lives in
+ * tailwind.config.ts. Fonts are self-hosted through app/fonts.ts
+ * (next/font/local): Inter ships as a vendored same-origin variable woff2, so
+ * the production CSP (`style-src 'self' 'unsafe-inline'; font-src 'self'
+ * data:`) needs no third-party exemptions — the Google Fonts @import this
+ * file used to carry was refused by that CSP in production, silently falling
+ * back to system sans. Icons are inline SVG (components/icons.tsx), not an
+ * icon font. */
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
