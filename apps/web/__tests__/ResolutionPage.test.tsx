@@ -142,7 +142,10 @@ describe('duplicate resolution page (issue #42, closes the #39 UI gap)', () => {
     await screen.findByText('87% Match');
 
     // Name (John Smith vs J. Smith), Company and Email all differ -> 3 rows.
-    expect(screen.getByText(/conflicting fields/i)).toBeTruthy();
+    // The comparison table renders only after BOTH /api/leads/{id} fetches
+    // resolve, which can land a tick after the confidence badge (flaked on
+    // CI's node 20), so await the table instead of asserting synchronously.
+    expect(await screen.findByText(/conflicting fields/i)).toBeTruthy();
     expect(screen.getByText('Full Name')).toBeTruthy();
     expect(screen.getByText('Company Name')).toBeTruthy();
     expect(screen.getByText('Email')).toBeTruthy();
