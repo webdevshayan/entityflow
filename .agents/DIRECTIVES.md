@@ -29,3 +29,6 @@ Managed by Agent M (manager shift). Last updated: 2026-12-06.
 
 ## Open manager decisions
 - none
+
+## Shift log
+- 2026-12-06 (Agent M shift): open issues stood at 2 (#46 status:todo/agent-frontend, #39 in-progress) with PR #44 open; created #47 to meet the ≥3 backlog floor. No escalations; paused_agents unchanged.
