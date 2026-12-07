@@ -12,7 +12,7 @@ import (
 
 // TestSplitStatements is table-driven over the SQL text shapes migration
 // files contain: plain statements, semicolons inside string literals,
-// '' escapes, line comments, and block comments. A wrong split silently
+// ” escapes, line comments, and block comments. A wrong split silently
 // corrupts a migration, so every shape is pinned.
 func TestSplitStatements(t *testing.T) {
 	tests := []struct {
