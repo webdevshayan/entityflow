@@ -15,8 +15,8 @@ type User struct {
 	PasswordHash string
 }
 
-// UserStore persists users. The Postgres (pgx) implementation lands with the
-// persistence work; tests and the current deployment use the in-memory one.
+// UserStore persists users. The libSQL implementation is SQLUserStore in
+// sqlstore.go; tests and token-less local development use the in-memory one.
 type UserStore interface {
 	CreateUser(email, passwordHash string) (User, error)
 	UserByEmail(email string) (User, bool)
