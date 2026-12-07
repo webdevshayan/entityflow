@@ -184,3 +184,52 @@ describe('login page', () => {
     expect(getToken()).toBe('');
   });
 });
+
+/**
+ * Issue #50: the form is `noValidate`, so native `type="email"` checking never
+ * runs — a malformed address currently goes straight to the API. These tests
+ * pin the client-side format gate: visible, accessible alert; no fetch; and
+ * the alert clears once the address is corrected.
+ */
+describe('login page — client-side email validation (issue #50)', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    clearToken();
+    pushMock.mockClear();
+    fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    clearToken();
+  });
+
+  it('shows an email format alert and does not call fetch for a malformed address', () => {
+    render(<LoginPage />);
+    fillForm('not-an-email', 'correct horse battery');
+
+    fireEvent.click(screen.getByRole('button', { name: /log in/i }));
+
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toMatch(/valid email/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('clears the alert and signs in once the address is corrected', async () => {
+    fetchMock.mockResolvedValue(jsonBody({ token: 'jwt-token' }, 200));
+    render(<LoginPage />);
+    fillForm('not-an-email', 'correct horse battery');
+    fireEvent.click(screen.getByRole('button', { name: /log in/i }));
+    expect(screen.getByRole('alert').textContent).toMatch(/valid email/i);
+
+    fireEvent.change(screen.getByLabelText(/email/i), { target: { value: 'ada@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: /log in/i }));
+
+    await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/leads'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
