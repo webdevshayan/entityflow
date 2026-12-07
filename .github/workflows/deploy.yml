@@ -15,21 +15,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Smoke validation (config guards + BYOK grep-guard)
         run: bash scripts/validate-config.sh
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
+          # Latest stable major: patches are resolved automatically.
           go-version: "1.27"
+          cache-dependency-path: apps/api/go.sum
 
       - name: Lint API (golangci-lint)
-        uses: golangci/golangci-lint-action@v7
+        uses: golangci/golangci-lint-action@v9
         with:
           working-directory: apps/api
           # .golangci.yml is the v2 config format; the action's default is still v1.
+          # v2.15.0 is the latest golangci-lint release.
           version: v2.15.0
 
       - name: Test API
@@ -42,26 +45,42 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@latest
           govulncheck ./...
 
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: apps/web/package-lock.json
+          # Latest Node the web toolchain supports. Empirically (local
+          # matrix, 2026-12): all 66 vitest tests pass on 24.x, 9 fail on
+          # 25.x and 26.x — jsdom@24.1.3's sessionStorage breaks on the
+          # newer lines. Bumping jsdom is an app dependency change and is
+          # out of scope here; flip this to 26 when it lands.
+          node-version: 24
+
+      - name: Cache bun dependencies
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('apps/web/package-lock.json') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
 
       - name: Install web dependencies
         working-directory: apps/web
-        run: npm ci
+        # The repo carries an npm lockfile; bun resolves installs from it
+        # and --frozen-lockfile keeps CI installs reproducible.
+        run: bun install --frozen-lockfile
 
       - name: Lint web (ESLint + Prettier)
         working-directory: apps/web
         run: |
-          npx eslint .
-          npx prettier --check .
+          bunx eslint .
+          bunx prettier --check .
 
       - name: Test web (Vitest)
         working-directory: apps/web
-        run: npm test -- --run
+        run: bun run test -- --run
 
       # Dependency audit gate (issue #13). Currently non-blocking: 14 triaged
       # advisories (3 critical, 2 high, 9 moderate) need breaking version
@@ -71,9 +90,9 @@ jobs:
       # high — next pins postcss exactly and no 14.x/8.x release clears
       # them, so only the planned major bump (next@16.x) fixes those. Flip
       # continue-on-error to false once that dependency bump lands.
-      - name: Dependency audit (npm)
+      - name: Dependency audit (bun)
         working-directory: apps/web
-        run: npm audit --audit-level=high
+        run: bun audit --audit-level=high
         continue-on-error: true
 
   deploy:
@@ -86,15 +105,19 @@ jobs:
       url: ${{ steps.deploy.outputs.url }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 20
+          # Parity with the quality job's test runtime (see note there).
+          node-version: 24
 
       - name: Install Vercel CLI
-        run: npm i -g vercel@latest
+        run: bun add -g vercel@latest
 
       - name: Pull Vercel environment
         run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
