@@ -9,6 +9,9 @@ import { EntityFlowMark } from '@/components/EntityFlowMark';
 
 const invalidCredentials = 'Invalid email or password';
 const networkError = 'Unable to sign in — please try again.';
+const emailFormatError = 'Enter a valid email address.';
+// Deliberately lenient: shape only (local@domain.tld). Deliverability is the API's job.
+const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
  * Login surface per the `entityflow_login` Stitch design (issue #42): a
@@ -29,6 +32,10 @@ export default function LoginPage() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!email.trim() || !password) {
+      return;
+    }
+    if (!emailPattern.test(email.trim())) {
+      setError(emailFormatError);
       return;
     }
 
