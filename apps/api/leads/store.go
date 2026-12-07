@@ -54,9 +54,9 @@ type LeadPatch struct {
 }
 
 // Store persists leads. Every method scopes by tenantID through the one
-// lookup path its implementation shares. The Postgres implementation
-// (parameterized `WHERE tenant_id = $1` only) lands with the persistence
-// work; tests and the current deployment use the in-memory one.
+// lookup path its implementation shares. The libSQL implementation is
+// SQLStore in sqlstore.go (parameterized `WHERE tenant_id = ?` only);
+// tests and token-less local development use the in-memory one.
 type Store interface {
 	Create(lead Lead) (Lead, error)
 	List(tenantID string, page, limit int) (items []Lead, total int, err error)
