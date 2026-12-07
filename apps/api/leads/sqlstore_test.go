@@ -123,8 +123,9 @@ func TestSQLStoreListPagination(t *testing.T) {
 }
 
 // TestSQLStoreListClampsHostileInput pins the store-level defensive clamps:
-// attacker-controlled page and limit must never panic or mis-slice, on the
-// SQL store exactly as on the in-memory one.
+// attacker-controlled page and limit must never panic or mis-slice, and the
+// behavior must match the in-memory store exactly — including the empty
+// far-page case, where the clamped offset lands past the total.
 func TestSQLStoreListClampsHostileInput(t *testing.T) {
 	store := newTestSQLStore(t)
 
@@ -134,22 +135,29 @@ func TestSQLStoreListClampsHostileInput(t *testing.T) {
 		}
 	}
 
-	for _, tc := range []struct{ page, limit int }{
-		{page: 500000000, limit: 500000000},
-		{page: 0, limit: 0},
-		{page: -5, limit: -5},
-		{page: 1, limit: 1 << 30},
+	for _, tc := range []struct {
+		name      string
+		page      int
+		limit     int
+		wantItems int
+	}{
+		{name: "huge page clamps to a far empty page", page: 500000000, limit: 500000000, wantItems: 0},
+		{name: "zero page and limit clamps to the first lead", page: 0, limit: 0, wantItems: 1},
+		{name: "negative page and limit clamps to the first lead", page: -5, limit: -5, wantItems: 1},
+		{name: "huge limit clamps to everything the tenant has", page: 1, limit: 1 << 30, wantItems: 3},
 	} {
-		items, total, err := store.List("tenant-1", tc.page, tc.limit)
-		if err != nil {
-			t.Fatalf("List(page=%d, limit=%d) error = %v", tc.page, tc.limit, err)
-		}
-		if total != 3 {
-			t.Fatalf("List(page=%d, limit=%d) total = %d, want 3", tc.page, tc.limit, total)
-		}
-		if len(items) == 0 {
-			t.Fatalf("List(page=%d, limit=%d) returned no items", tc.page, tc.limit)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			items, total, err := store.List("tenant-1", tc.page, tc.limit)
+			if err != nil {
+				t.Fatalf("List(page=%d, limit=%d) error = %v", tc.page, tc.limit, err)
+			}
+			if total != 3 {
+				t.Fatalf("total = %d, want 3", total)
+			}
+			if len(items) != tc.wantItems {
+				t.Fatalf("len(items) = %d, want %d (in-memory parity)", len(items), tc.wantItems)
+			}
+		})
 	}
 }
 
