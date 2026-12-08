@@ -91,7 +91,7 @@ func TestOpenFileURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open(file DSN) error = %v", err)
 	}
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	if err := database.Ping(); err != nil {
 		t.Fatalf("Ping() error = %v", err)
