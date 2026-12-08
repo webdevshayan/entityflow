@@ -84,7 +84,7 @@ func appliedVersions(ctx context.Context, database *sql.DB) (map[string]bool, er
 	if err != nil {
 		return nil, fmt.Errorf("db: read schema_migrations: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	applied := map[string]bool{}
 	for rows.Next() {

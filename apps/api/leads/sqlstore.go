@@ -132,7 +132,7 @@ func (s *SQLStore) List(tenantID string, page, limit int) ([]Lead, int, error) {
 	if err != nil {
 		return nil, 0, s.wrap("list leads", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	items := make([]Lead, 0, limit)
 	for rows.Next() {

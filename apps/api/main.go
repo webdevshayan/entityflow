@@ -230,7 +230,7 @@ func main() {
 		// construction: no URL, no token, no DSN ever appears.
 		log.Fatal(err)
 	}
-	defer closeStore.Close()
+	defer func() { _ = closeStore.Close() }()
 
 	srv := &http.Server{
 		Addr:              ":" + strconv.Itoa(port),

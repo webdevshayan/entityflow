@@ -113,7 +113,7 @@ func TestStoresFromEnvLibSQL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("storesFromEnv() after restart error = %v", err)
 	}
-	defer closer2.Close()
+	defer func() { _ = closer2.Close() }()
 
 	if _, ok := userStore2.UserByEmail("persist@example.com"); !ok {
 		t.Fatal("user did not survive the restart — persistence broken")
