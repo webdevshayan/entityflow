@@ -46,13 +46,22 @@ func NewMux(store auth.UserStore, leadsStore leads.Store, chatProvider llm.Clien
 
 	// LLM entity resolution: the provider client talks to any
 	// OpenAI-compatible backend (LLM_BASE_URL / LLM_MODEL) with the user's
-	// own BYOK key forwarded per request on X-LLM-API-Key.
+	// own BYOK key forwarded per request on X-LLM-API-Key. One shared
+	// resolve handler serves both the exact path (POST /api/resolve) and
+	// the suggestions review subtree, so the outcomes the pipeline
+	// persists are exactly the ones the review surface lists — two
+	// instances would silently split that state. The per-client LLM
+	// budget stays on the exact route: list/merge/dismiss are cheap
+	// tenant-scoped store transitions, not provider calls, and every
+	// subtree request still passes auth.RequireAuth (issue #47 contract).
 	provider := resolve.NewHTTPProvider(
 		envOrDefault("LLM_BASE_URL", "https://api.openai.com/v1"),
 		envOrDefault("LLM_MODEL", "gpt-4o-mini"),
 		15*time.Second,
 	)
-	mux.Handle("/api/resolve", auth.RequireAuth(secret)(rateLimited(resolveLimiterFromEnv(), resolve.NewHandler(leadsStore, provider, log.Default()))))
+	resolveAPI := resolve.NewHandler(leadsStore, provider, log.Default())
+	mux.Handle("/api/resolve", auth.RequireAuth(secret)(rateLimited(resolveLimiterFromEnv(), resolveAPI)))
+	mux.Handle("/api/resolve/", auth.RequireAuth(secret)(resolveAPI))
 
 	// Security headers ride on every response (issue #13).
 	return securityHeaders(mux)

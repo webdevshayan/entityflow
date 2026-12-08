@@ -293,10 +293,10 @@ func TestResolveSuggestionsContract(t *testing.T) {
 	wantStatus(t, rec, http.StatusConflict)
 
 	// Dismiss is the pure review decision: retire without touching leads.
-	rec = h.do(http.MethodPost, "/api/leads", `{"name":"Initech","company":"Initech","email":"i@initech.com"}`)
+	rec = h.do(http.MethodPost, "/api/leads", `{"name":"Initech Solutions","company":"Initech","email":"i@initech.com"}`)
 	wantStatus(t, rec, http.StatusCreated)
 	c := decodeBody(t, rec)["id"].(string)
-	rec = h.do(http.MethodPost, "/api/leads", `{"name":"Initech LLC","company":"Initech","email":"i@initech.com"}`)
+	rec = h.do(http.MethodPost, "/api/leads", `{"name":"Initech Solutions.","company":"Initech","email":"i@initech.com"}`)
 	wantStatus(t, rec, http.StatusCreated)
 	d := decodeBody(t, rec)["id"].(string)
 
