@@ -226,7 +226,11 @@ func TestAuthLoginGenericErrors(t *testing.T) {
 // signed with the secret never reach the wrapped handler.
 func TestAuthRequireAuth(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	protected := RequireAuth(testSecret)(next)
+	store := NewInMemoryUserStore()
+	if err := store.AddUser(User{ID: "u1", Email: "u1@test.local", PasswordHash: "not-a-real-hash", Role: RoleMember}); err != nil {
+		t.Fatalf("seed u1: %v", err)
+	}
+	protected := RequireAuth(store, testSecret)(next)
 
 	tests := []struct {
 		name string

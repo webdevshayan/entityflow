@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/webdevshayan/entityflow/apps/api/agents"
+	"github.com/webdevshayan/entityflow/apps/api/audit"
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/chat"
 	"github.com/webdevshayan/entityflow/apps/api/crm"
@@ -25,29 +26,59 @@ import (
 	"github.com/webdevshayan/entityflow/apps/api/leads"
 	"github.com/webdevshayan/entityflow/apps/api/leads/upload"
 	"github.com/webdevshayan/entityflow/apps/api/resolve"
+	"github.com/webdevshayan/entityflow/apps/api/teams"
 )
 
 // NewMux wires every API route in one place so routing stays flat and easy
-// to audit. Public: /api/health and /api/auth/*; every other /api route is
-// wrapped in auth.RequireAuth — new protected routes must follow the pattern.
-func NewMux(store auth.UserStore, leadsStore leads.Store, crmStore *crm.InMemoryStore, chatProvider llm.Client, secret string) http.Handler {
+// to audit. Public: /api/health and /api/auth/{register,login}; every other
+// /api route is wrapped in auth.RequireAuth — new protected routes must
+// follow the pattern. RequireAuth re-loads the verified identity from the
+// user store per request (fresh role, deleted users lose access at once),
+// so the user store rides with every guarded route.
+func NewMux(
+	store auth.UserStore,
+	leadsStore leads.Store,
+	crmStore *crm.InMemoryStore,
+	teamsStore teams.Store,
+	auditStore audit.Store,
+	chatProvider llm.Client,
+	secret string,
+) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", HealthHandler)
 	mux.Handle("/api/auth/", auth.NewAuthHandler(store, secret))
 
+	// GET /api/auth/me: the session's own identity. The exact-pattern route
+	// outranks the /api/auth/ subtree and carries its own RequireAuth.
+	mux.Handle("GET /api/auth/me", auth.RequireAuth(store, secret)(auth.MeHandler()))
+
+	// Teams: workspaces with member roles (owner > admin > member > viewer).
+	// The handler enforces the permission walls; RequireAuth supplies the
+	// verified identity it authorizes against.
+	teamsAPI := auth.RequireAuth(store, secret)(teams.NewHandler(teamsStore, store))
+	mux.Handle("/api/teams", teamsAPI)
+	mux.Handle("/api/teams/", teamsAPI)
+
+	// Audit ledger (issue #64): read-only listing of the CRM/agents
+	// mutation rows; the ledger itself is append-only through the stores.
+	mux.Handle("GET /api/audit", auth.RequireAuth(store, secret)(auditListHandler(auditStore)))
+
 	// Issue #11: BYOK chat — the user's key rides the X-LLM-API-Key header
-	// and reaches the shared llm client in memory only.
-	mux.Handle("/api/chat", auth.RequireAuth(secret)(chat.NewHandler(chatProvider)))
+	// and reaches the shared llm client in memory only. Chat is an LLM
+	// proxy route, so it is per-tenant rate limited (issue #64).
+	mux.Handle("/api/chat", auth.RequireAuth(store, secret)(
+		tenantLimited(chatLimiterFromEnv(), chat.NewHandler(chatProvider))))
 
 	// One composed handler for both the exact path (create/list) and the
 	// {id} subtree (get/patch/delete); the leads mux routes by method.
-	leadsAPI := auth.RequireAuth(secret)(leads.NewLeadsHandler(leadsStore))
+	leadsAPI := auth.RequireAuth(store, secret)(leads.NewLeadsHandler(leadsStore))
 	mux.Handle("/api/leads", leadsAPI)
 	mux.Handle("/api/leads/", leadsAPI)
 
 	// CSV bulk import; the exact-with-method pattern outranks the
-	// /api/leads/ subtree above.
-	mux.Handle("/api/leads/upload", auth.RequireAuth(secret)(rateLimited(uploadLimiterFromEnv(), upload.NewHandler(leadsStore))))
+	// /api/leads/ subtree above. Not an LLM route — the per-client IP
+	// budget stays (large bodies re-parse per request).
+	mux.Handle("/api/leads/upload", auth.RequireAuth(store, secret)(rateLimited(uploadLimiterFromEnv(), upload.NewHandler(leadsStore))))
 
 	// LLM entity resolution: the provider client talks to any
 	// OpenAI-compatible backend (LLM_BASE_URL / LLM_MODEL) with the user's
@@ -55,40 +86,44 @@ func NewMux(store auth.UserStore, leadsStore leads.Store, crmStore *crm.InMemory
 	// resolve handler serves both the exact path (POST /api/resolve) and
 	// the suggestions review subtree, so the outcomes the pipeline
 	// persists are exactly the ones the review surface lists — two
-	// instances would silently split that state. The per-client LLM
-	// budget stays on the exact route: list/merge/dismiss are cheap
-	// tenant-scoped store transitions, not provider calls, and every
-	// subtree request still passes auth.RequireAuth (issue #47 contract).
+	// instances would silently split that state. The per-tenant LLM budget
+	// stays on the exact route (issue #64 moved it from per-IP to
+	// per-tenant): list/merge/dismiss are cheap tenant-scoped store
+	// transitions, not provider calls, and every subtree request still
+	// passes auth.RequireAuth (issue #47 contract).
 	provider := resolve.NewHTTPProvider(
 		envOrDefault("LLM_BASE_URL", "https://api.openai.com/v1"),
 		envOrDefault("LLM_MODEL", "gpt-4o-mini"),
 		15*time.Second,
 	)
 	resolveAPI := resolve.NewHandler(leadsStore, provider, log.Default())
-	mux.Handle("/api/resolve", auth.RequireAuth(secret)(rateLimited(resolveLimiterFromEnv(), resolveAPI)))
-	mux.Handle("/api/resolve/", auth.RequireAuth(secret)(resolveAPI))
+	mux.Handle("/api/resolve", auth.RequireAuth(store, secret)(tenantLimited(resolveLimiterFromEnv(), resolveAPI)))
+	mux.Handle("/api/resolve/", auth.RequireAuth(store, secret)(resolveAPI))
 
 	// CRM core: companies, contacts, deals (with the stage-move API) and
 	// tasks/activities (with the per-entity activity feed), all sharing
-	// one tenant-scoped store over the leads data model.
-	companiesAPI := auth.RequireAuth(secret)(crm.NewCompaniesHandler(crmStore))
+	// one tenant-scoped store over the leads data model. The auditor wires
+	// issue #64's mutation ledger into every CRM mutation handler.
+	auditor := audit.NewRecorder(auditStore)
+	companiesAPI := auth.RequireAuth(store, secret)(crm.NewCompaniesHandler(crmStore, auditor))
 	mux.Handle("/api/companies", companiesAPI)
 	mux.Handle("/api/companies/", companiesAPI)
-	contactsAPI := auth.RequireAuth(secret)(crm.NewContactsHandler(crmStore))
+	contactsAPI := auth.RequireAuth(store, secret)(crm.NewContactsHandler(crmStore, auditor))
 	mux.Handle("/api/contacts", contactsAPI)
 	mux.Handle("/api/contacts/", contactsAPI)
-	dealsAPI := auth.RequireAuth(secret)(crm.NewDealsHandler(crmStore))
+	dealsAPI := auth.RequireAuth(store, secret)(crm.NewDealsHandler(crmStore, auditor))
 	mux.Handle("/api/deals", dealsAPI)
 	mux.Handle("/api/deals/", dealsAPI)
-	tasksAPI := auth.RequireAuth(secret)(crm.NewTasksHandler(crmStore))
+	tasksAPI := auth.RequireAuth(store, secret)(crm.NewTasksHandler(crmStore, auditor))
 	mux.Handle("/api/tasks", tasksAPI)
 	mux.Handle("/api/tasks/", tasksAPI)
-	mux.Handle("/api/search", auth.RequireAuth(secret)(crm.NewSearchHandler(crmStore, leadsStore)))
+	mux.Handle("/api/search", auth.RequireAuth(store, secret)(crm.NewSearchHandler(crmStore, leadsStore)))
 
 	// Deterministic server-side agents (no external AI calls, no keys):
-	// the dispatcher shares the CRM and leads stores and keeps the run log.
-	dispatcher := agents.NewDispatcher(crmStore, leadsStore)
-	mux.Handle("/api/agent/", auth.RequireAuth(secret)(agents.NewHandler(dispatcher)))
+	// the dispatcher shares the CRM and leads stores and keeps the run log
+	// plus the mutation ledger for every run (and every task it creates).
+	dispatcher := agents.NewDispatcher(crmStore, leadsStore).WithAudit(auditStore)
+	mux.Handle("/api/agent/", auth.RequireAuth(store, secret)(agents.NewHandler(dispatcher)))
 
 	// Security headers ride on every response (issue #13).
 	return securityHeaders(mux)
@@ -123,28 +158,38 @@ func (nopCloser) Close() error { return nil }
 //   - DATABASE_URL unset → in-memory stores with the historical
 //     restart-loses-data behavior, so local `go run .` and token-less
 //     previews keep working unchanged.
-func storesFromEnv(logger *log.Logger) (auth.UserStore, leads.Store, io.Closer, error) {
+//
+// The CRM/agents surfaces keep their documented in-memory stores for now
+// (see docs/turso-migration-dry-run.md): users, leads, teams, suggestions,
+// and the audit ledger are Turso-backed; CRM/agents durability is the
+// flagged follow-up.
+func storesFromEnv(logger *log.Logger) (auth.UserStore, leads.Store, *crm.InMemoryStore, teams.Store, audit.Store, io.Closer, error) {
 	cfg := db.ConfigFromEnv()
 	if cfg.URL == "" {
 		logger.Println("DATABASE_URL not set — using in-memory stores; data is lost on restart")
-		return auth.NewInMemoryUserStore(), leads.NewInMemoryStore(), nopCloser{}, nil
+
+		return auth.NewInMemoryUserStore(), leads.NewInMemoryStore(), crm.NewInMemoryStore(),
+			teams.NewInMemoryStore(), audit.NewInMemoryStore(), nopCloser{}, nil
 	}
 
 	database, err := db.Open(cfg)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), migrateTimeout)
 	defer cancel()
 	if err := db.Migrate(ctx, database); err != nil {
 		_ = database.Close()
-		return nil, nil, nil, err
+
+		return nil, nil, nil, nil, nil, nil, err
 	}
 
 	logger.Println("libSQL stores active: migrations applied, data persists across restarts")
 
-	return auth.NewSQLUserStore(database, logger), leads.NewSQLStore(database, logger), database, nil
+	return auth.NewSQLUserStore(database, logger), leads.NewSQLStore(database, logger),
+		crm.NewInMemoryStore(), teams.NewSQLStore(database, logger), audit.NewSQLStore(database, logger),
+		database, nil
 }
 
 // Server timeout budget — all of the server's deadlines in one place.
@@ -165,21 +210,52 @@ const (
 )
 
 // rateLimited gates a handler on a per-client fixed-window budget — the
-// same semantics as the login limiter, applied to the expensive routes:
-// CSV upload re-parses large bodies and resolve spends the caller's paid
-// LLM quota per request. Auth wraps outside the limiter, so unauthorized
-// requests never burn budget; over-budget clients get 429 + Retry-After.
+// same semantics as the login limiter, applied to expensive non-LLM
+// routes: CSV upload re-parses large bodies. Auth wraps outside the
+// limiter, so unauthorized requests never burn budget; over-budget
+// clients get 429 + Retry-After.
 func rateLimited(budget *limiter.Limiter, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		allowed, retryAfter := budget.Allow(auth.ClientKey(r))
 		if !allowed {
-			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
-			httputil.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate_limited"})
+			writeLimited(w, retryAfter)
+
 			return
 		}
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+// tenantLimited gates a handler on a per-tenant fixed-window budget
+// (issue #64: the BYOK LLM proxy routes — chat, resolve — spend the
+// caller's paid quota, so the bucket is keyed on the verified JWT subject
+// rather than the client IP; a shared office IP cannot exhaust another
+// tenant's budget, and one tenant cannot fan out through many IPs). Must
+// sit INSIDE auth.RequireAuth; without a verified identity every request
+// lands in one fallback bucket keyed on the client address.
+func tenantLimited(budget *limiter.Limiter, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := auth.Subject(r.Context())
+		if key == "" {
+			key = auth.ClientKey(r)
+		}
+
+		allowed, retryAfter := budget.Allow(key)
+		if !allowed {
+			writeLimited(w, retryAfter)
+
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+// writeLimited answers 429 with the Retry-After hint and the shared body.
+func writeLimited(w http.ResponseWriter, retryAfter int) {
+	w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+	httputil.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate_limited"})
 }
 
 // uploadLimiterFromEnv reads the upload budget from the environment,
@@ -189,10 +265,17 @@ func uploadLimiterFromEnv() *limiter.Limiter {
 }
 
 // resolveLimiterFromEnv reads the resolve budget from the environment,
-// falling back to 10 resolutions per minute per client — each one fans out
+// falling back to 10 resolutions per minute per tenant — each one fans out
 // to paid LLM calls.
 func resolveLimiterFromEnv() *limiter.Limiter {
 	return limiterFromEnv("RESOLVE_RATE_LIMIT", "RESOLVE_RATE_LIMIT_WINDOW", 10)
+}
+
+// chatLimiterFromEnv reads the chat budget from the environment, falling
+// back to 20 messages per minute per tenant — every chat turn is a paid
+// LLM call (issue #64).
+func chatLimiterFromEnv() *limiter.Limiter {
+	return limiterFromEnv("CHAT_RATE_LIMIT", "CHAT_RATE_LIMIT_WINDOW", 20)
 }
 
 // limiterFromEnv builds a fixed-window limiter from threshold/window env
@@ -213,6 +296,36 @@ func limiterFromEnv(limitEnv, windowEnv string, fallback int) *limiter.Limiter {
 	}
 
 	return limiter.New(limit, window)
+}
+
+// auditListHandler serves GET /api/audit: the tenant's newest-first ledger
+// page. limit is clamped server-side; viewers may read (read-only role),
+// and the ledger is append-only through the stores — this handler never
+// writes.
+func auditListHandler(store audit.Store) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		limit := 50
+		if v := r.URL.Query().Get("limit"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				limit = n
+			}
+		}
+		if limit > 100 {
+			limit = 100
+		}
+
+		items, total, err := store.List(auth.Subject(r.Context()), limit)
+		if err != nil {
+			httputil.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "store_error"})
+
+			return
+		}
+
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{
+			"data": items,
+			"meta": map[string]any{"limit": limit, "total": total},
+		})
+	})
 }
 
 // portFromEnv returns the listen port from PORT, falling back to 8080 for
@@ -257,7 +370,7 @@ func serverSecret() string {
 func main() {
 	port := portFromEnv(os.Getenv("PORT"))
 
-	userStore, leadsStore, closeStore, err := storesFromEnv(log.Default())
+	userStore, leadsStore, crmStore, teamsStore, auditStore, closeStore, err := storesFromEnv(log.Default())
 	if err != nil {
 		// Error strings from the db package are credential-safe by
 		// construction: no URL, no token, no DSN ever appears.
@@ -267,7 +380,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + strconv.Itoa(port),
-		Handler:           NewMux(userStore, leadsStore, crm.NewInMemoryStore(), llm.NewHTTPClient(chatEndpoint(), llm.DefaultTimeout), serverSecret()),
+		Handler:           NewMux(userStore, leadsStore, crmStore, teamsStore, auditStore, llm.NewHTTPClient(chatEndpoint(), llm.DefaultTimeout), serverSecret()),
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      writeTimeout,

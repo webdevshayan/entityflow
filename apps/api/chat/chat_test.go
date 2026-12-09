@@ -44,10 +44,30 @@ const (
 	testKey = "sk-user-byok-DO-NOT-LOG-0123456789abcdef"
 )
 
+// testUsers backs RequireAuth in this package's tests: the middleware
+// re-loads the identity per request, so the signed subject needs a
+// matching user row to pass.
+var testUsers = auth.NewInMemoryUserStore()
+
+// ensureTestUser seeds the user a test token names (lazy, idempotent).
+func ensureTestUser(t *testing.T, subject string) {
+	t.Helper()
+
+	if _, ok := testUsers.UserByID(subject); ok {
+		return
+	}
+	if err := testUsers.AddUser(auth.User{
+		ID: subject, Email: subject + "@test.local", PasswordHash: "not-a-real-hash", Role: auth.RoleMember,
+	}); err != nil {
+		t.Fatalf("seed test user %s: %v", subject, err)
+	}
+}
+
 // signToken mints a valid HS256 JWT for testTenant the same way the auth
 // middleware expects (verified subject, unexpired).
 func signToken(t *testing.T) string {
 	t.Helper()
+	ensureTestUser(t, testTenant)
 
 	claims := jwt.RegisteredClaims{
 		Subject:   testTenant,
@@ -86,7 +106,7 @@ func (m *providerMock) Complete(_ context.Context, messages []llm.Message, apiKe
 // newChatHandler builds the full middleware chain exactly as NewMux wires it:
 // RequireAuth -> chat handler. The provider is the mock, never real HTTP.
 func newChatHandler(mock *providerMock) http.Handler {
-	return auth.RequireAuth(testSecret)(NewHandler(mock))
+	return auth.RequireAuth(testUsers, testSecret)(NewHandler(mock))
 }
 
 func postChat(t *testing.T, h http.Handler, body string, withToken, withKey bool) *httptest.ResponseRecorder {

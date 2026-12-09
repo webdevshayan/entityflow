@@ -12,10 +12,12 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/webdevshayan/entityflow/apps/api/audit"
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/crm"
 	"github.com/webdevshayan/entityflow/apps/api/internal/llm"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
+	"github.com/webdevshayan/entityflow/apps/api/teams"
 )
 
 const wiringSecret = "wiring-test-secret"
@@ -57,7 +59,7 @@ func TestAuthMiddlewareRoutes(t *testing.T) {
 		t.Fatalf("seed user: %v", err)
 	}
 
-	handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), stubProvider{}, wiringSecret)
+	handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), teams.NewInMemoryStore(), audit.NewInMemoryStore(), stubProvider{}, wiringSecret)
 
 	tests := []struct {
 		name   string
@@ -186,7 +188,7 @@ func TestExpensiveRoutesRateLimited(t *testing.T) {
 		t.Fatalf("seed user: %v", err)
 	}
 
-	handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), stubProvider{}, wiringSecret)
+	handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), teams.NewInMemoryStore(), audit.NewInMemoryStore(), stubProvider{}, wiringSecret)
 	token := "Bearer " + signHS256(t, wiringSecret, user.ID)
 
 	for _, path := range []string{"/api/resolve", "/api/leads/upload"} {
@@ -224,7 +226,7 @@ func TestExpensiveRoutesRateLimited(t *testing.T) {
 func TestCRMAndAgentRoutesWired(t *testing.T) {
 	store := auth.NewInMemoryUserStore()
 	user := seedUserForWiring(t, store)
-	handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), stubProvider{}, wiringSecret)
+	handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), teams.NewInMemoryStore(), audit.NewInMemoryStore(), stubProvider{}, wiringSecret)
 	token := "Bearer " + signHS256(t, wiringSecret, user.ID)
 
 	do := func(method, target, body string) *httptest.ResponseRecorder {

@@ -36,13 +36,13 @@ func mounted(t *testing.T) *harness {
 	leadStore := leads.NewInMemoryStore()
 	dispatcher := agents.NewDispatcher(crmStore, leadStore)
 	handler := http.NewServeMux()
-	handler.Handle("/api/agent/run", auth.RequireAuth(testSecret)(agents.NewHandler(dispatcher)))
-	handler.Handle("/api/agent/runs", auth.RequireAuth(testSecret)(agents.NewHandler(dispatcher)))
-	handler.Handle("/api/agent/runs/", auth.RequireAuth(testSecret)(agents.NewHandler(dispatcher)))
+	handler.Handle("/api/agent/run", auth.RequireAuth(testUsers, testSecret)(agents.NewHandler(dispatcher)))
+	handler.Handle("/api/agent/runs", auth.RequireAuth(testUsers, testSecret)(agents.NewHandler(dispatcher)))
+	handler.Handle("/api/agent/runs/", auth.RequireAuth(testUsers, testSecret)(agents.NewHandler(dispatcher)))
 	// The tasks API rides the same mux so the tests can assert the
 	// automation rules created real rows through the public surface.
-	handler.Handle("/api/tasks", auth.RequireAuth(testSecret)(crm.NewTasksHandler(crmStore)))
-	handler.Handle("/api/tasks/", auth.RequireAuth(testSecret)(crm.NewTasksHandler(crmStore)))
+	handler.Handle("/api/tasks", auth.RequireAuth(testUsers, testSecret)(crm.NewTasksHandler(crmStore, nil)))
+	handler.Handle("/api/tasks/", auth.RequireAuth(testUsers, testSecret)(crm.NewTasksHandler(crmStore, nil)))
 
 	h := &harness{
 		handler:    handler,
@@ -68,8 +68,28 @@ func (h *harness) dispatch(agent, entityType, entityID string) (agents.AgentRun,
 	return h.dispatcher.Run("tenant-a", agent, entityType, entityID)
 }
 
+// testUsers backs RequireAuth in this package's tests: the middleware
+// re-loads the identity per request, so every synthetic subject signs its
+// token only after a matching user row exists.
+var testUsers = auth.NewInMemoryUserStore()
+
+// ensureTestUser seeds the user a test token names (lazy, idempotent).
+func ensureTestUser(t *testing.T, subject string) {
+	t.Helper()
+
+	if _, ok := testUsers.UserByID(subject); ok {
+		return
+	}
+	if err := testUsers.AddUser(auth.User{
+		ID: subject, Email: subject + "@test.local", PasswordHash: "not-a-real-hash", Role: auth.RoleMember,
+	}); err != nil {
+		t.Fatalf("seed test user %s: %v", subject, err)
+	}
+}
+
 func signToken(t *testing.T, subject string) string {
 	t.Helper()
+	ensureTestUser(t, subject)
 
 	claims := jwt.RegisteredClaims{
 		Subject:   subject,

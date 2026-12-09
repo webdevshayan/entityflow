@@ -186,6 +186,16 @@ export default function LoginPage() {
             >
               {pending ? <span role="status">Signing in…</span> : 'Log In'}
             </button>
+
+            <p className="font-body text-body-sm text-light-on-surface-variant">
+              New to EntityFlow?{' '}
+              <a
+                href="/register"
+                className="font-label text-label-md text-light-primary underline underline-offset-2"
+              >
+                Create an account
+              </a>
+            </p>
           </form>
         </div>
       </section>

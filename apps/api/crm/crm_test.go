@@ -26,21 +26,41 @@ func mounted(t *testing.T) (http.Handler, *crm.InMemoryStore, *leads.InMemorySto
 	leadStore := leads.NewInMemoryStore()
 
 	mux := http.NewServeMux()
-	mux.Handle("/api/companies", auth.RequireAuth(testSecret)(crm.NewCompaniesHandler(store)))
-	mux.Handle("/api/companies/", auth.RequireAuth(testSecret)(crm.NewCompaniesHandler(store)))
-	mux.Handle("/api/contacts", auth.RequireAuth(testSecret)(crm.NewContactsHandler(store)))
-	mux.Handle("/api/contacts/", auth.RequireAuth(testSecret)(crm.NewContactsHandler(store)))
-	mux.Handle("/api/deals", auth.RequireAuth(testSecret)(crm.NewDealsHandler(store)))
-	mux.Handle("/api/deals/", auth.RequireAuth(testSecret)(crm.NewDealsHandler(store)))
-	mux.Handle("/api/tasks", auth.RequireAuth(testSecret)(crm.NewTasksHandler(store)))
-	mux.Handle("/api/tasks/", auth.RequireAuth(testSecret)(crm.NewTasksHandler(store)))
-	mux.Handle("/api/search", auth.RequireAuth(testSecret)(crm.NewSearchHandler(store, leadStore)))
+	mux.Handle("/api/companies", auth.RequireAuth(testUsers, testSecret)(crm.NewCompaniesHandler(store, nil)))
+	mux.Handle("/api/companies/", auth.RequireAuth(testUsers, testSecret)(crm.NewCompaniesHandler(store, nil)))
+	mux.Handle("/api/contacts", auth.RequireAuth(testUsers, testSecret)(crm.NewContactsHandler(store, nil)))
+	mux.Handle("/api/contacts/", auth.RequireAuth(testUsers, testSecret)(crm.NewContactsHandler(store, nil)))
+	mux.Handle("/api/deals", auth.RequireAuth(testUsers, testSecret)(crm.NewDealsHandler(store, nil)))
+	mux.Handle("/api/deals/", auth.RequireAuth(testUsers, testSecret)(crm.NewDealsHandler(store, nil)))
+	mux.Handle("/api/tasks", auth.RequireAuth(testUsers, testSecret)(crm.NewTasksHandler(store, nil)))
+	mux.Handle("/api/tasks/", auth.RequireAuth(testUsers, testSecret)(crm.NewTasksHandler(store, nil)))
+	mux.Handle("/api/search", auth.RequireAuth(testUsers, testSecret)(crm.NewSearchHandler(store, leadStore)))
 
 	return mux, store, leadStore
 }
 
+// testUsers backs RequireAuth in this package's tests: the middleware
+// re-loads the identity per request, so every synthetic subject signs its
+// token only after a matching user row exists.
+var testUsers = auth.NewInMemoryUserStore()
+
+// ensureTestUser seeds the user a test token names (lazy, idempotent).
+func ensureTestUser(t *testing.T, subject string) {
+	t.Helper()
+
+	if _, ok := testUsers.UserByID(subject); ok {
+		return
+	}
+	if err := testUsers.AddUser(auth.User{
+		ID: subject, Email: subject + "@test.local", PasswordHash: "not-a-real-hash", Role: auth.RoleMember,
+	}); err != nil {
+		t.Fatalf("seed test user %s: %v", subject, err)
+	}
+}
+
 func signToken(t *testing.T, subject string) string {
 	t.Helper()
+	ensureTestUser(t, subject)
 
 	claims := jwt.RegisteredClaims{
 		Subject:   subject,
