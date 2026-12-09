@@ -27,7 +27,8 @@ export default function TasksPage() {
           </nav>
           <h1 className="font-headline text-headline-lg text-light-on-background">Tasks</h1>
           <p className="font-body text-body-sm text-light-on-surface-variant">
-            Calls, emails, and notes across every record — the follow-up queue the agents also write to.
+            Calls, emails, and notes across every record — the follow-up queue the agents also write
+            to.
           </p>
         </div>
 

@@ -200,7 +200,10 @@ export function AppShell({
             >
               <Icon name="menu" className="w-[18px] h-[18px]" />
             </button>
-            <form onSubmit={submitGlobalSearch} className="relative hidden md:flex items-center w-full max-w-[220px]">
+            <form
+              onSubmit={submitGlobalSearch}
+              className="relative hidden md:flex items-center w-full max-w-[220px]"
+            >
               <span className="sr-only">Search everything</span>
               <Icon
                 name="search"

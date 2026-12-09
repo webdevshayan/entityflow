@@ -26,7 +26,11 @@ export function ContactDetail({ id }: { id: string }) {
       setContact(record);
       if (record.company_id) {
         // A missing or foreign company must not fail the whole page.
-        setCompany(await listCompanies().then((envelope) => envelope.data.find((row) => row.id === record.company_id) ?? null));
+        setCompany(
+          await listCompanies().then(
+            (envelope) => envelope.data.find((row) => row.id === record.company_id) ?? null,
+          ),
+        );
       }
       setStatus('ready');
     } catch (err) {
@@ -42,8 +46,14 @@ export function ContactDetail({ id }: { id: string }) {
     return (
       <div className="flex flex-col gap-md" role="status" aria-live="polite">
         <span className="sr-only">Loading contact</span>
-        <div className="h-24 w-full bg-light-surface-container rounded-sm animate-pulse" aria-hidden />
-        <div className="h-24 w-2/3 bg-light-surface-container rounded-sm animate-pulse" aria-hidden />
+        <div
+          className="h-24 w-full bg-light-surface-container rounded-sm animate-pulse"
+          aria-hidden
+        />
+        <div
+          className="h-24 w-2/3 bg-light-surface-container rounded-sm animate-pulse"
+          aria-hidden
+        />
       </div>
     );
   }
@@ -51,7 +61,9 @@ export function ContactDetail({ id }: { id: string }) {
     return (
       <div className="bg-light-surface border border-light-outline rounded p-xl flex flex-col items-center gap-md text-center">
         <Icon name="warning" className="w-[32px] h-[32px] text-light-on-surface-variant" />
-        <p className="font-body text-body-md text-light-on-surface">This contact does not exist or is not yours.</p>
+        <p className="font-body text-body-md text-light-on-surface">
+          This contact does not exist or is not yours.
+        </p>
         <Link href="/contacts" className={primaryButtonClass}>
           Back to contacts
         </Link>
@@ -75,25 +87,39 @@ export function ContactDetail({ id }: { id: string }) {
 
   return (
     <div className="flex flex-col gap-lg min-w-0">
-      <section aria-label="Contact record" className="bg-light-surface border border-light-outline rounded p-md flex flex-col gap-md">
+      <section
+        aria-label="Contact record"
+        className="bg-light-surface border border-light-outline rounded p-md flex flex-col gap-md"
+      >
         <div className="min-w-0">
-          <h2 className="font-headline text-headline-md text-light-on-surface break-words">{contact.name}</h2>
-          <p className="font-body text-body-sm text-light-on-surface-variant">{contact.title || '—'}</p>
+          <h2 className="font-headline text-headline-md text-light-on-surface break-words">
+            {contact.name}
+          </h2>
+          <p className="font-body text-body-sm text-light-on-surface-variant">
+            {contact.title || '—'}
+          </p>
         </div>
         <dl className="grid grid-cols-1 sm:grid-cols-3 gap-md">
           <div className="flex flex-col gap-xs min-w-0">
             <dt className="font-label text-label-md text-light-on-surface-variant">Email</dt>
-            <dd className="font-body text-body-md text-light-on-surface truncate">{contact.email || '—'}</dd>
+            <dd className="font-body text-body-md text-light-on-surface truncate">
+              {contact.email || '—'}
+            </dd>
           </div>
           <div className="flex flex-col gap-xs min-w-0">
             <dt className="font-label text-label-md text-light-on-surface-variant">Phone</dt>
-            <dd className="font-body text-body-md text-light-on-surface truncate">{contact.phone || '—'}</dd>
+            <dd className="font-body text-body-md text-light-on-surface truncate">
+              {contact.phone || '—'}
+            </dd>
           </div>
           <div className="flex flex-col gap-xs min-w-0">
             <dt className="font-label text-label-md text-light-on-surface-variant">Company</dt>
             <dd className="font-body text-body-md text-light-on-surface truncate">
               {contact.company_id ? (
-                <Link href={`/companies/${contact.company_id}`} className="hover:underline underline-offset-2">
+                <Link
+                  href={`/companies/${contact.company_id}`}
+                  className="hover:underline underline-offset-2"
+                >
                   {company?.name ?? 'View company'}
                 </Link>
               ) : (

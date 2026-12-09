@@ -30,7 +30,14 @@ export interface Contact {
   created_at: string;
 }
 
-export const DEAL_STAGES = ['discovery', 'qualified', 'proposal', 'negotiation', 'won', 'lost'] as const;
+export const DEAL_STAGES = [
+  'discovery',
+  'qualified',
+  'proposal',
+  'negotiation',
+  'won',
+  'lost',
+] as const;
 export type DealStage = (typeof DEAL_STAGES)[number];
 
 export const STAGE_LABELS: Record<DealStage, string> = {
@@ -93,7 +100,11 @@ export class CrmApiError extends Error {
 async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(url, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...tenantAuthHeaders(), ...(init.headers ?? {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...tenantAuthHeaders(),
+      ...(init.headers ?? {}),
+    },
   });
   if (!res.ok) {
     const body: unknown = await res.json().catch(() => null);
@@ -191,9 +202,7 @@ export async function listDeals(
   return request<ListEnvelope<Deal>>(`/api/deals?${params.toString()}`);
 }
 
-export async function createDeal(
-  body: Pick<Deal, 'name'> & Partial<Deal>,
-): Promise<Deal> {
+export async function createDeal(body: Pick<Deal, 'name'> & Partial<Deal>): Promise<Deal> {
   return request<Deal>('/api/deals', { method: 'POST', body: JSON.stringify(body) });
 }
 

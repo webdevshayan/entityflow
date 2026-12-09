@@ -57,7 +57,13 @@ const leadScoreRun = {
   input_summary: 'scored 1 lead(s) from stored data',
   output: {
     scores: [
-      { lead_id: 'ld_1', name: 'Grace Hopper', score: 82, tier: 'hot', reasons: ['touched in the last week'] },
+      {
+        lead_id: 'ld_1',
+        name: 'Grace Hopper',
+        score: 82,
+        tier: 'hot',
+        reasons: ['touched in the last week'],
+      },
     ],
     summary: { hot: 1, warm: 0, cold: 0, scored: 1 },
   },
@@ -137,7 +143,9 @@ describe('agents panel — registry, triggers, run log', () => {
             output: {
               entity_type: 'company',
               entity_id: 'co_1',
-              actions: [{ action: 'Log a check-in call', rationale: 'No activity in 14 days', priority: 1 }],
+              actions: [
+                { action: 'Log a check-in call', rationale: 'No activity in 14 days', priority: 1 },
+              ],
             },
             confidence: 0.5,
             created_at: '2026-12-09T10:05:00Z',
@@ -154,12 +162,15 @@ describe('agents panel — registry, triggers, run log', () => {
       const runCall = fetchMock.mock.calls.find(([url]) => String(url) === '/api/agent/run');
       expect(runCall).toBeDefined();
     });
-    const [, init] = fetchMock.mock.calls.find(([url]) => String(url) === '/api/agent/run') as unknown as [
-      string,
-      RequestInit,
-    ];
+    const [, init] = fetchMock.mock.calls.find(
+      ([url]) => String(url) === '/api/agent/run',
+    ) as unknown as [string, RequestInit];
     expect(init.method).toBe('POST');
-    expect(JSON.parse(String(init.body))).toEqual({ agent: 'next-best-action', entity_type: 'company', entity_id: 'co_1' });
+    expect(JSON.parse(String(init.body))).toEqual({
+      agent: 'next-best-action',
+      entity_type: 'company',
+      entity_id: 'co_1',
+    });
 
     // The suggestion feed renders the returned actions (scoped — the selected
     // run's detail card renders the same output below the log).
@@ -192,10 +203,9 @@ describe('agents panel — registry, triggers, run log', () => {
       const runCall = fetchMock.mock.calls.find(([url]) => String(url) === '/api/agent/run');
       expect(runCall).toBeDefined();
     });
-    const [, init] = fetchMock.mock.calls.find(([url]) => String(url) === '/api/agent/run') as unknown as [
-      string,
-      RequestInit,
-    ];
+    const [, init] = fetchMock.mock.calls.find(
+      ([url]) => String(url) === '/api/agent/run',
+    ) as unknown as [string, RequestInit];
     expect(JSON.parse(String(init.body))).toEqual({ agent: 'lead-score' });
 
     // The suggestion feed carries the hot/warm/cold summary and the run log

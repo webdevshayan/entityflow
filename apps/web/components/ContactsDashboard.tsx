@@ -3,13 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
-import {
-  createContact,
-  deleteContact,
-  listCompanies,
-  listContacts,
-  type Contact,
-} from '@/lib/crm';
+import { createContact, deleteContact, listCompanies, listContacts, type Contact } from '@/lib/crm';
 
 import { fieldClass, Modal, primaryButtonClass } from '@/components/Modal';
 import { Icon } from '@/components/icons';
@@ -64,8 +58,14 @@ export function ContactsDashboard({ filter = '' }: { filter?: string }) {
     return (
       <div className="flex flex-col gap-md" role="status" aria-live="polite">
         <span className="sr-only">Loading contacts</span>
-        <div className="h-6 w-1/3 bg-light-surface-container rounded-sm animate-pulse" aria-hidden />
-        <div className="h-6 w-2/3 bg-light-surface-container rounded-sm animate-pulse" aria-hidden />
+        <div
+          className="h-6 w-1/3 bg-light-surface-container rounded-sm animate-pulse"
+          aria-hidden
+        />
+        <div
+          className="h-6 w-2/3 bg-light-surface-container rounded-sm animate-pulse"
+          aria-hidden
+        />
       </div>
     );
   }
@@ -143,7 +143,10 @@ export function ContactsDashboard({ filter = '' }: { filter?: string }) {
                     key={contact.id}
                     className="hover:bg-light-surface-container transition-colors duration-state-change"
                   >
-                    <td data-label="Name" className="px-md py-md font-label text-label-lg text-light-on-surface">
+                    <td
+                      data-label="Name"
+                      className="px-md py-md font-label text-label-lg text-light-on-surface"
+                    >
                       <span className="flex items-center justify-between gap-md">
                         <span className="truncate">{contact.name}</span>
                         <button
@@ -156,16 +159,28 @@ export function ContactsDashboard({ filter = '' }: { filter?: string }) {
                         </button>
                       </span>
                     </td>
-                    <td data-label="Email" className="px-md py-md font-body text-body-md text-light-on-surface-variant">
+                    <td
+                      data-label="Email"
+                      className="px-md py-md font-body text-body-md text-light-on-surface-variant"
+                    >
                       {contact.email || '—'}
                     </td>
-                    <td data-label="Phone" className="px-md py-md font-body text-body-md text-light-on-surface">
+                    <td
+                      data-label="Phone"
+                      className="px-md py-md font-body text-body-md text-light-on-surface"
+                    >
                       {contact.phone || '—'}
                     </td>
-                    <td data-label="Title" className="px-md py-md font-body text-body-md text-light-on-surface-variant">
+                    <td
+                      data-label="Title"
+                      className="px-md py-md font-body text-body-md text-light-on-surface-variant"
+                    >
                       {contact.title || '—'}
                     </td>
-                    <td data-label="Company" className="px-md py-md font-body text-body-md text-light-on-surface">
+                    <td
+                      data-label="Company"
+                      className="px-md py-md font-body text-body-md text-light-on-surface"
+                    >
                       {contact.company_id ? (
                         <Link
                           href={`/companies/${contact.company_id}`}
@@ -253,19 +268,38 @@ function AddContactModal({
         </label>
         <label className="flex flex-col gap-xs">
           <span className="font-label text-label-md text-light-on-surface">Email (optional)</span>
-          <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} className={fieldClass} />
+          <input
+            type="email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            className={fieldClass}
+          />
         </label>
         <label className="flex flex-col gap-xs">
           <span className="font-label text-label-md text-light-on-surface">Phone (optional)</span>
-          <input type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} className={fieldClass} />
+          <input
+            type="tel"
+            value={phone}
+            onChange={(event) => setPhone(event.target.value)}
+            className={fieldClass}
+          />
         </label>
         <label className="flex flex-col gap-xs">
           <span className="font-label text-label-md text-light-on-surface">Title (optional)</span>
-          <input type="text" value={title} onChange={(event) => setTitle(event.target.value)} className={fieldClass} />
+          <input
+            type="text"
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            className={fieldClass}
+          />
         </label>
         <label className="flex flex-col gap-xs">
           <span className="font-label text-label-md text-light-on-surface">Company (optional)</span>
-          <select value={companyId} onChange={(event) => setCompanyId(event.target.value)} className={fieldClass}>
+          <select
+            value={companyId}
+            onChange={(event) => setCompanyId(event.target.value)}
+            className={fieldClass}
+          >
             <option value="">No company</option>
             {companies.map((company) => (
               <option key={company.id} value={company.id}>

@@ -168,11 +168,18 @@ export function LeadsDashboard({ filter = '' }: { filter?: string }) {
                       className={checkboxClass}
                     />
                   </td>
-                  <td data-label="Name" className="px-md py-md font-label text-label-lg text-light-on-surface">
+                  <td
+                    data-label="Name"
+                    className="px-md py-md font-label text-label-lg text-light-on-surface"
+                  >
                     {lead.name}
                   </td>
-                  <td data-label="Company" className={rowCell}>{lead.company}</td>
-                  <td data-label="Email" className={rowCellMuted}>{lead.email}</td>
+                  <td data-label="Company" className={rowCell}>
+                    {lead.company}
+                  </td>
+                  <td data-label="Email" className={rowCellMuted}>
+                    {lead.email}
+                  </td>
                   <td data-label="Status" className="px-md py-md">
                     <StatusPill status={lead.status} />
                   </td>

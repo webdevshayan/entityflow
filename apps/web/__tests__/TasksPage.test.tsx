@@ -42,10 +42,16 @@ const openTasksEnvelope = {
 
 const emptyEnvelope = { data: [], meta: { page: 1, limit: 100, total: 0 } };
 
-const companiesEnvelope = { data: [{ id: 'co_1', name: 'Acme Systems', created_at: '2026-01-01T00:00:00Z' }], meta: { page: 1, limit: 50, total: 1 } };
+const companiesEnvelope = {
+  data: [{ id: 'co_1', name: 'Acme Systems', created_at: '2026-01-01T00:00:00Z' }],
+  meta: { page: 1, limit: 50, total: 1 },
+};
 const contactsEnvelope = { data: [], meta: { page: 1, limit: 100, total: 0 } };
 const dealsEnvelope = { data: [], meta: { page: 1, limit: 100, total: 0 } };
-const leadsEnvelope = { data: [{ id: 'ld_1', name: 'Grace Hopper', company: 'Navy', email: 'grace@navy.mil' }], meta: { page: 1, limit: 100, total: 1 } };
+const leadsEnvelope = {
+  data: [{ id: 'ld_1', name: 'Grace Hopper', company: 'Navy', email: 'grace@navy.mil' }],
+  meta: { page: 1, limit: 100, total: 1 },
+};
 
 function jsonResponse(url: string, init?: RequestInit) {
   const urlText = String(url);
@@ -106,7 +112,9 @@ describe('tasks workspace — filtered queue, completion, creation', () => {
     sessionStorage.clear();
     sessionStorage.setItem('ef_jwt', 'test-jwt');
     pushMock.mockClear();
-    fetchMock = vi.fn((url: string, init?: RequestInit) => Promise.resolve(jsonResponse(url, init)));
+    fetchMock = vi.fn((url: string, init?: RequestInit) =>
+      Promise.resolve(jsonResponse(url, init)),
+    );
     vi.stubGlobal('fetch', fetchMock);
   });
 
@@ -131,7 +139,9 @@ describe('tasks workspace — filtered queue, completion, creation', () => {
     render(<TasksPage />);
     await screen.findByText('Intro call with Grace');
 
-    fireEvent.change(screen.getByLabelText(/filter tasks by status/i), { target: { value: 'done' } });
+    fireEvent.change(screen.getByLabelText(/filter tasks by status/i), {
+      target: { value: 'done' },
+    });
 
     await waitFor(() => {
       const listCall = fetchMock.mock.calls
@@ -171,13 +181,19 @@ describe('tasks workspace — filtered queue, completion, creation', () => {
     const dialog = await screen.findByRole('dialog', { name: /new task/i });
 
     fireEvent.change(within(dialog).getByLabelText('Type'), { target: { value: 'email' } });
-    fireEvent.change(within(dialog).getByLabelText('Subject'), { target: { value: 'Send follow-up deck' } });
-    fireEvent.change(within(dialog).getByLabelText(/due date/i), { target: { value: '2026-12-15' } });
+    fireEvent.change(within(dialog).getByLabelText('Subject'), {
+      target: { value: 'Send follow-up deck' },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/due date/i), {
+      target: { value: '2026-12-15' },
+    });
     fireEvent.change(within(dialog).getByLabelText(/assigned to/i), { target: { value: 'Ada' } });
     fireEvent.click(within(dialog).getByRole('button', { name: /create task/i }));
 
     await waitFor(() => {
-      const postCall = fetchMock.mock.calls.find(([url, init]) => String(url) === '/api/tasks' && init?.method === 'POST');
+      const postCall = fetchMock.mock.calls.find(
+        ([url, init]) => String(url) === '/api/tasks' && init?.method === 'POST',
+      );
       expect(postCall).toBeDefined();
     });
     const [, init] = fetchMock.mock.calls.find(

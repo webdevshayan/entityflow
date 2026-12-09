@@ -120,7 +120,10 @@ export function CompaniesDashboard({ filter = '' }: { filter?: string }) {
                     key={company.id}
                     className="hover:bg-light-surface-container transition-colors duration-state-change"
                   >
-                    <td data-label="Name" className="px-md py-md font-label text-label-lg text-light-on-surface">
+                    <td
+                      data-label="Name"
+                      className="px-md py-md font-label text-label-lg text-light-on-surface"
+                    >
                       <Link
                         href={`/companies/${company.id}`}
                         className="hover:underline underline-offset-2"
@@ -128,13 +131,22 @@ export function CompaniesDashboard({ filter = '' }: { filter?: string }) {
                         {company.name}
                       </Link>
                     </td>
-                    <td data-label="Domain" className="px-md py-md font-body text-body-md text-light-on-surface-variant">
+                    <td
+                      data-label="Domain"
+                      className="px-md py-md font-body text-body-md text-light-on-surface-variant"
+                    >
                       {company.domain || '—'}
                     </td>
-                    <td data-label="Industry" className="px-md py-md font-body text-body-md text-light-on-surface">
+                    <td
+                      data-label="Industry"
+                      className="px-md py-md font-body text-body-md text-light-on-surface"
+                    >
                       {company.industry || '—'}
                     </td>
-                    <td data-label="Notes" className="px-md py-md font-body text-body-md text-light-on-surface-variant">
+                    <td
+                      data-label="Notes"
+                      className="px-md py-md font-body text-body-md text-light-on-surface-variant"
+                    >
                       <span className="flex items-center justify-between gap-md">
                         <span className="truncate max-w-[16rem]">{company.notes || '—'}</span>
                         <button
@@ -227,7 +239,9 @@ function AddCompanyModal({
           />
         </label>
         <label className="flex flex-col gap-xs">
-          <span className="font-label text-label-md text-light-on-surface">Industry (optional)</span>
+          <span className="font-label text-label-md text-light-on-surface">
+            Industry (optional)
+          </span>
           <input
             type="text"
             value={industry}
@@ -237,7 +251,12 @@ function AddCompanyModal({
         </label>
         <label className="flex flex-col gap-xs">
           <span className="font-label text-label-md text-light-on-surface">Notes (optional)</span>
-          <textarea value={notes} onChange={(event) => setNotes(event.target.value)} rows={3} className={fieldClass} />
+          <textarea
+            value={notes}
+            onChange={(event) => setNotes(event.target.value)}
+            rows={3}
+            className={fieldClass}
+          />
         </label>
         {error && (
           <p role="alert" className="font-body text-body-sm text-error">
@@ -245,7 +264,11 @@ function AddCompanyModal({
           </p>
         )}
         <div className="flex justify-end gap-sm">
-          <button type="button" onClick={onClose} className="font-label text-label-md text-light-on-surface-variant hover:text-light-on-surface px-md">
+          <button
+            type="button"
+            onClick={onClose}
+            className="font-label text-label-md text-light-on-surface-variant hover:text-light-on-surface px-md"
+          >
             Cancel
           </button>
           <button type="submit" disabled={pending || !name.trim()} className={primaryButtonClass}>

@@ -36,8 +36,14 @@ export function LeadDetail({ id }: { id: string }) {
     return (
       <div className="flex flex-col gap-md" role="status" aria-live="polite">
         <span className="sr-only">Loading lead</span>
-        <div className="h-24 w-full bg-light-surface-container rounded-sm animate-pulse" aria-hidden />
-        <div className="h-24 w-2/3 bg-light-surface-container rounded-sm animate-pulse" aria-hidden />
+        <div
+          className="h-24 w-full bg-light-surface-container rounded-sm animate-pulse"
+          aria-hidden
+        />
+        <div
+          className="h-24 w-2/3 bg-light-surface-container rounded-sm animate-pulse"
+          aria-hidden
+        />
       </div>
     );
   }
@@ -45,7 +51,9 @@ export function LeadDetail({ id }: { id: string }) {
     return (
       <div className="bg-light-surface border border-light-outline rounded p-xl flex flex-col items-center gap-md text-center">
         <Icon name="warning" className="w-[32px] h-[32px] text-light-on-surface-variant" />
-        <p className="font-body text-body-md text-light-on-surface">This lead does not exist or is not yours.</p>
+        <p className="font-body text-body-md text-light-on-surface">
+          This lead does not exist or is not yours.
+        </p>
         <Link href="/leads" className={primaryButtonClass}>
           Back to leads
         </Link>
@@ -69,23 +77,36 @@ export function LeadDetail({ id }: { id: string }) {
 
   return (
     <div className="flex flex-col gap-lg min-w-0">
-      <section aria-label="Lead record" className="bg-light-surface border border-light-outline rounded p-md flex flex-col gap-md">
+      <section
+        aria-label="Lead record"
+        className="bg-light-surface border border-light-outline rounded p-md flex flex-col gap-md"
+      >
         <div className="min-w-0">
-          <h2 className="font-headline text-headline-md text-light-on-surface break-words">{lead.name}</h2>
-          <p className="font-body text-body-sm text-light-on-surface-variant">{lead.company || 'No company'}</p>
+          <h2 className="font-headline text-headline-md text-light-on-surface break-words">
+            {lead.name}
+          </h2>
+          <p className="font-body text-body-sm text-light-on-surface-variant">
+            {lead.company || 'No company'}
+          </p>
         </div>
         <dl className="grid grid-cols-1 sm:grid-cols-2 gap-md">
           <div className="flex flex-col gap-xs min-w-0">
             <dt className="font-label text-label-md text-light-on-surface-variant">Email</dt>
-            <dd className="font-body text-body-md text-light-on-surface truncate">{lead.email || '—'}</dd>
+            <dd className="font-body text-body-md text-light-on-surface truncate">
+              {lead.email || '—'}
+            </dd>
           </div>
           <div className="flex flex-col gap-xs min-w-0">
             <dt className="font-label text-label-md text-light-on-surface-variant">Imported</dt>
-            <dd className="font-body text-body-md text-light-on-surface">{lead.created_at?.slice(0, 10) ?? '—'}</dd>
+            <dd className="font-body text-body-md text-light-on-surface">
+              {lead.created_at?.slice(0, 10) ?? '—'}
+            </dd>
           </div>
         </dl>
         {lead.notes && (
-          <p className="font-body text-body-md text-light-on-surface whitespace-pre-line break-words">{lead.notes}</p>
+          <p className="font-body text-body-md text-light-on-surface whitespace-pre-line break-words">
+            {lead.notes}
+          </p>
         )}
       </section>
 

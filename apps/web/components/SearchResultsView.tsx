@@ -81,8 +81,14 @@ export function SearchResultsView() {
     return (
       <div className="flex flex-col gap-md" role="status" aria-live="polite">
         <span className="sr-only">Searching</span>
-        <div className="h-6 w-1/3 bg-light-surface-container rounded-sm animate-pulse" aria-hidden />
-        <div className="h-6 w-2/3 bg-light-surface-container rounded-sm animate-pulse" aria-hidden />
+        <div
+          className="h-6 w-1/3 bg-light-surface-container rounded-sm animate-pulse"
+          aria-hidden
+        />
+        <div
+          className="h-6 w-2/3 bg-light-surface-container rounded-sm animate-pulse"
+          aria-hidden
+        />
       </div>
     );
   }
@@ -125,9 +131,16 @@ export function SearchResultsView() {
         }
 
         return (
-          <section key={group.key} aria-label={`${group.title} results`} className="bg-light-surface border border-light-outline rounded">
+          <section
+            key={group.key}
+            aria-label={`${group.title} results`}
+            className="bg-light-surface border border-light-outline rounded"
+          >
             <header className="flex items-center gap-sm px-md py-sm border-b border-light-outline">
-              <Icon name={GROUP_ICONS[group.key]} className="w-[18px] h-[18px] text-light-on-surface-variant" />
+              <Icon
+                name={GROUP_ICONS[group.key]}
+                className="w-[18px] h-[18px] text-light-on-surface-variant"
+              />
               <h2 className="font-label text-label-lg text-light-on-surface">{group.title}</h2>
               <span className="font-label text-label-md text-light-on-surface-variant tabular-nums">
                 {hits.length}
@@ -141,14 +154,19 @@ export function SearchResultsView() {
                     className="flex items-center justify-between gap-md px-md py-sm hover:bg-light-surface-container transition-colors duration-state-change"
                   >
                     <span className="min-w-0">
-                      <span className="block font-body text-body-md text-light-on-surface truncate">{hit.name}</span>
+                      <span className="block font-body text-body-md text-light-on-surface truncate">
+                        {hit.name}
+                      </span>
                       {hit.subtitle && (
                         <span className="block font-body text-body-sm text-light-on-surface-variant truncate">
                           {hit.subtitle}
                         </span>
                       )}
                     </span>
-                    <Icon name="arrow_back" className="w-[14px] h-[14px] rotate-180 text-light-on-surface-variant shrink-0" />
+                    <Icon
+                      name="arrow_back"
+                      className="w-[14px] h-[14px] rotate-180 text-light-on-surface-variant shrink-0"
+                    />
                   </a>
                 </li>
               ))}

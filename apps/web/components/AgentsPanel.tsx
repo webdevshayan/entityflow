@@ -120,7 +120,9 @@ export function RunOutput({ run }: { run: AgentRun }) {
                 priority {action.priority}
               </span>
             </p>
-            <p className="font-body text-body-sm text-light-on-surface-variant">{action.rationale}</p>
+            <p className="font-body text-body-sm text-light-on-surface-variant">
+              {action.rationale}
+            </p>
           </li>
         ))}
         {output.actions.length === 0 && (
@@ -228,9 +230,14 @@ function AgentCard({
     <article className="bg-light-surface border border-light-outline rounded p-md flex flex-col gap-sm">
       <div className="flex items-start justify-between gap-sm">
         <h2 className="font-headline text-headline-md text-light-on-surface">{agent.title}</h2>
-        <Icon name="support_agent" className="w-[20px] h-[20px] text-light-on-surface-variant shrink-0" />
+        <Icon
+          name="support_agent"
+          className="w-[20px] h-[20px] text-light-on-surface-variant shrink-0"
+        />
       </div>
-      <p className="font-body text-body-sm text-light-on-surface-variant flex-1">{agent.description}</p>
+      <p className="font-body text-body-sm text-light-on-surface-variant flex-1">
+        {agent.description}
+      </p>
       {agent.requiresEntity && (
         <div className="flex flex-col sm:flex-row gap-sm">
           <label className="flex flex-col gap-xs sm:w-[140px]">
@@ -273,7 +280,10 @@ function AgentCard({
         className={primaryButtonClass}
         aria-label={`Run ${agent.title}`}
       >
-        <Icon name="progress_activity" className={`w-[16px] h-[16px] ${running ? 'animate-spin' : ''}`} />
+        <Icon
+          name="progress_activity"
+          className={`w-[16px] h-[16px] ${running ? 'animate-spin' : ''}`}
+        />
         {running ? 'Running…' : 'Run agent'}
       </button>
     </article>
@@ -309,7 +319,11 @@ export function AgentsPanel() {
         ...companies.data.map((row) => ({ type: 'company' as const, label: row.name, id: row.id })),
         ...contacts.data.map((row) => ({ type: 'contact' as const, label: row.name, id: row.id })),
         ...deals.data.map((row) => ({ type: 'deal' as const, label: row.name, id: row.id })),
-        ...leadsEnvelope.data.map((row) => ({ type: 'lead' as const, label: row.name, id: row.id })),
+        ...leadsEnvelope.data.map((row) => ({
+          type: 'lead' as const,
+          label: row.name,
+          id: row.id,
+        })),
       ];
       setEntityOptions(options);
       setRuns(runsEnvelope.data);
@@ -362,8 +376,14 @@ export function AgentsPanel() {
     return (
       <div className="flex flex-col gap-md" role="status" aria-live="polite">
         <span className="sr-only">Loading agents</span>
-        <div className="h-24 w-full bg-light-surface-container rounded-sm animate-pulse" aria-hidden />
-        <div className="h-24 w-2/3 bg-light-surface-container rounded-sm animate-pulse" aria-hidden />
+        <div
+          className="h-24 w-full bg-light-surface-container rounded-sm animate-pulse"
+          aria-hidden
+        />
+        <div
+          className="h-24 w-2/3 bg-light-surface-container rounded-sm animate-pulse"
+          aria-hidden
+        />
       </div>
     );
   }
@@ -467,16 +487,30 @@ export function AgentsPanel() {
                       }`}
                       onClick={() => setSelectedRunId(run.id)}
                     >
-                      <td data-label="Agent" className="px-md py-md font-label text-label-lg text-light-on-surface">
+                      <td
+                        data-label="Agent"
+                        className="px-md py-md font-label text-label-lg text-light-on-surface"
+                      >
                         {run.agent}
                       </td>
-                      <td data-label="Input" className="px-md py-md font-body text-body-md text-light-on-surface-variant">
-                        <span className="break-words min-w-0 block max-w-[24rem]">{run.input_summary}</span>
+                      <td
+                        data-label="Input"
+                        className="px-md py-md font-body text-body-md text-light-on-surface-variant"
+                      >
+                        <span className="break-words min-w-0 block max-w-[24rem]">
+                          {run.input_summary}
+                        </span>
                       </td>
-                      <td data-label="Confidence" className="px-md py-md font-body text-body-md text-light-on-surface tabular-nums">
+                      <td
+                        data-label="Confidence"
+                        className="px-md py-md font-body text-body-md text-light-on-surface tabular-nums"
+                      >
                         {formatConfidence(run.confidence)}
                       </td>
-                      <td data-label="When" className="px-md py-md font-body text-body-md text-light-on-surface-variant">
+                      <td
+                        data-label="When"
+                        className="px-md py-md font-body text-body-md text-light-on-surface-variant"
+                      >
                         {formatWhen(run.created_at)}
                       </td>
                     </tr>
@@ -490,8 +524,9 @@ export function AgentsPanel() {
           <article className="bg-light-surface border border-light-outline rounded p-md flex flex-col gap-sm">
             <header className="flex items-center justify-between gap-sm flex-wrap">
               <h3 className="font-label text-label-lg text-light-on-surface">
-                {AGENTS.find((agent) => agent.name === selectedRun.agent)?.title ?? selectedRun.agent} ·{' '}
-                {formatWhen(selectedRun.created_at)}
+                {AGENTS.find((agent) => agent.name === selectedRun.agent)?.title ??
+                  selectedRun.agent}{' '}
+                · {formatWhen(selectedRun.created_at)}
               </h3>
               <span className="font-body text-body-sm text-light-on-surface-variant">
                 input: {selectedRun.input_summary}

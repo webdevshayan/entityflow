@@ -79,7 +79,11 @@ export class AgentApiError extends Error {
 async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(url, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...tenantAuthHeaders(), ...(init.headers ?? {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...tenantAuthHeaders(),
+      ...(init.headers ?? {}),
+    },
   });
   if (!res.ok) {
     const body: unknown = await res.json().catch(() => null);
