@@ -22,9 +22,15 @@ vi.mock('next/navigation', () => ({
 const searchResults = {
   results: {
     leads: [{ id: 'ld_1', name: 'Acme lead', subtitle: 'Acme Systems', href: '/leads/ld_1' }],
-    companies: [{ id: 'co_1', name: 'Acme Systems', subtitle: 'acme.com', href: '/companies/co_1' }],
-    contacts: [{ id: 'ct_1', name: 'Ada Lovelace', subtitle: 'ada@acme.com', href: '/contacts/ct_1' }],
-    deals: [{ id: 'dl_1', name: 'Platform renewal', subtitle: 'proposal', href: '/deals?deal=dl_1' }],
+    companies: [
+      { id: 'co_1', name: 'Acme Systems', subtitle: 'acme.com', href: '/companies/co_1' },
+    ],
+    contacts: [
+      { id: 'ct_1', name: 'Ada Lovelace', subtitle: 'ada@acme.com', href: '/contacts/ct_1' },
+    ],
+    deals: [
+      { id: 'dl_1', name: 'Platform renewal', subtitle: 'proposal', href: '/deals?deal=dl_1' },
+    ],
     tasks: [{ id: 'tk_1', name: 'Intro call', subtitle: 'call', href: '/tasks' }],
     total: 5,
   },
@@ -57,7 +63,9 @@ describe('global search results page', () => {
 
     expect(await screen.findByText(/5 results for “acme”/i)).toBeTruthy();
 
-    const searchCall = fetchMock.mock.calls.find(([url]) => String(url).startsWith('/api/search?q='));
+    const searchCall = fetchMock.mock.calls.find(([url]) =>
+      String(url).startsWith('/api/search?q='),
+    );
     expect(searchCall).toBeDefined();
     expect(String(searchCall?.[0])).toBe('/api/search?q=acme');
 

@@ -58,8 +58,14 @@ export function CompanyDetail({ id }: { id: string }) {
     return (
       <div className="flex flex-col gap-md" role="status" aria-live="polite">
         <span className="sr-only">Loading company</span>
-        <div className="h-24 w-full bg-light-surface-container rounded-sm animate-pulse" aria-hidden />
-        <div className="h-24 w-2/3 bg-light-surface-container rounded-sm animate-pulse" aria-hidden />
+        <div
+          className="h-24 w-full bg-light-surface-container rounded-sm animate-pulse"
+          aria-hidden
+        />
+        <div
+          className="h-24 w-2/3 bg-light-surface-container rounded-sm animate-pulse"
+          aria-hidden
+        />
       </div>
     );
   }
@@ -67,7 +73,9 @@ export function CompanyDetail({ id }: { id: string }) {
     return (
       <div className="bg-light-surface border border-light-outline rounded p-xl flex flex-col items-center gap-md text-center">
         <Icon name="warning" className="w-[32px] h-[32px] text-light-on-surface-variant" />
-        <p className="font-body text-body-md text-light-on-surface">This company does not exist or is not yours.</p>
+        <p className="font-body text-body-md text-light-on-surface">
+          This company does not exist or is not yours.
+        </p>
         <Link href="/companies" className={primaryButtonClass}>
           Back to companies
         </Link>
@@ -95,12 +103,18 @@ export function CompanyDetail({ id }: { id: string }) {
 
   return (
     <div className="flex flex-col gap-lg min-w-0">
-      <section aria-label="Company record" className="bg-light-surface border border-light-outline rounded p-md flex flex-col gap-md">
+      <section
+        aria-label="Company record"
+        className="bg-light-surface border border-light-outline rounded p-md flex flex-col gap-md"
+      >
         <div className="flex items-start justify-between gap-md">
           <div className="min-w-0">
-            <h2 className="font-headline text-headline-md text-light-on-surface break-words">{company.name}</h2>
+            <h2 className="font-headline text-headline-md text-light-on-surface break-words">
+              {company.name}
+            </h2>
             <p className="font-body text-body-sm text-light-on-surface-variant">
-              {[company.domain, company.industry].filter(Boolean).join(' · ') || 'No domain or industry yet'}
+              {[company.domain, company.industry].filter(Boolean).join(' · ') ||
+                'No domain or industry yet'}
             </p>
           </div>
           <button type="button" onClick={() => setEditing(true)} className={primaryButtonClass}>
@@ -108,15 +122,25 @@ export function CompanyDetail({ id }: { id: string }) {
             Edit
           </button>
         </div>
-        {company.notes && <p className="font-body text-body-md text-light-on-surface whitespace-pre-line break-words">{company.notes}</p>}
+        {company.notes && (
+          <p className="font-body text-body-md text-light-on-surface whitespace-pre-line break-words">
+            {company.notes}
+          </p>
+        )}
         <dl className="grid grid-cols-1 sm:grid-cols-3 gap-md">
           <div className="flex flex-col gap-xs">
             <dt className="font-label text-label-md text-light-on-surface-variant">Contacts</dt>
-            <dd className="font-body text-body-md text-light-on-surface tabular-nums">{contacts.length}</dd>
+            <dd className="font-body text-body-md text-light-on-surface tabular-nums">
+              {contacts.length}
+            </dd>
           </div>
           <div className="flex flex-col gap-xs">
-            <dt className="font-label text-label-md text-light-on-surface-variant">Open pipeline</dt>
-            <dd className="font-body text-body-md text-light-on-surface tabular-nums">{formatValue(openValue)}</dd>
+            <dt className="font-label text-label-md text-light-on-surface-variant">
+              Open pipeline
+            </dt>
+            <dd className="font-body text-body-md text-light-on-surface tabular-nums">
+              {formatValue(openValue)}
+            </dd>
           </div>
           <div className="flex flex-col gap-xs">
             <dt className="font-label text-label-md text-light-on-surface-variant">Created</dt>
@@ -142,12 +166,17 @@ export function CompanyDetail({ id }: { id: string }) {
                   className="flex items-center justify-between gap-md px-md py-sm hover:bg-light-surface-container transition-colors duration-state-change"
                 >
                   <span className="min-w-0">
-                    <span className="block font-body text-body-md text-light-on-surface truncate">{contact.name}</span>
+                    <span className="block font-body text-body-md text-light-on-surface truncate">
+                      {contact.name}
+                    </span>
                     <span className="block font-body text-body-sm text-light-on-surface-variant truncate">
                       {[contact.title, contact.email].filter(Boolean).join(' · ') || '—'}
                     </span>
                   </span>
-                  <Icon name="arrow_back" className="w-[14px] h-[14px] rotate-180 text-light-on-surface-variant shrink-0" />
+                  <Icon
+                    name="arrow_back"
+                    className="w-[14px] h-[14px] rotate-180 text-light-on-surface-variant shrink-0"
+                  />
                 </Link>
               </li>
             ))}
@@ -169,7 +198,9 @@ export function CompanyDetail({ id }: { id: string }) {
                   href={`/deals?deal=${encodeURIComponent(deal.id)}`}
                   className="flex items-center justify-between gap-md px-md py-sm hover:bg-light-surface-container transition-colors duration-state-change"
                 >
-                  <span className="font-body text-body-md text-light-on-surface truncate min-w-0">{deal.name}</span>
+                  <span className="font-body text-body-md text-light-on-surface truncate min-w-0">
+                    {deal.name}
+                  </span>
                   <span className="shrink-0 font-label text-label-md text-light-on-surface-variant tabular-nums">
                     {STAGE_LABELS[deal.stage]} · {formatValue(deal.value_cents)}
                   </span>
@@ -241,19 +272,40 @@ function EditCompanyModal({
       <form onSubmit={submit} className="flex flex-col gap-md">
         <label className="flex flex-col gap-xs">
           <span className="font-label text-label-md text-light-on-surface">Company name</span>
-          <input type="text" required value={name} onChange={(event) => setName(event.target.value)} className={fieldClass} />
+          <input
+            type="text"
+            required
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            className={fieldClass}
+          />
         </label>
         <label className="flex flex-col gap-xs">
           <span className="font-label text-label-md text-light-on-surface">Domain</span>
-          <input type="text" value={domain} onChange={(event) => setDomain(event.target.value)} className={fieldClass} />
+          <input
+            type="text"
+            value={domain}
+            onChange={(event) => setDomain(event.target.value)}
+            className={fieldClass}
+          />
         </label>
         <label className="flex flex-col gap-xs">
           <span className="font-label text-label-md text-light-on-surface">Industry</span>
-          <input type="text" value={industry} onChange={(event) => setIndustry(event.target.value)} className={fieldClass} />
+          <input
+            type="text"
+            value={industry}
+            onChange={(event) => setIndustry(event.target.value)}
+            className={fieldClass}
+          />
         </label>
         <label className="flex flex-col gap-xs">
           <span className="font-label text-label-md text-light-on-surface">Notes</span>
-          <textarea value={notes} onChange={(event) => setNotes(event.target.value)} rows={3} className={fieldClass} />
+          <textarea
+            value={notes}
+            onChange={(event) => setNotes(event.target.value)}
+            rows={3}
+            className={fieldClass}
+          />
         </label>
         {error && (
           <p role="alert" className="font-body text-body-sm text-error">

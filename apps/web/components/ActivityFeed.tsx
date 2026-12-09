@@ -21,7 +21,13 @@ import { Icon } from '@/components/icons';
  * call/email/note activities and one-tap completion. Backed by
  * GET /api/tasks?entity_type=...&entity_id=... and POST /api/tasks.
  */
-export function ActivityFeed({ entityType, entityId }: { entityType: EntityType; entityId: string }) {
+export function ActivityFeed({
+  entityType,
+  entityId,
+}: {
+  entityType: EntityType;
+  entityId: string;
+}) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [type, setType] = useState<TaskType>('call');
@@ -85,8 +91,14 @@ export function ActivityFeed({ entityType, entityId }: { entityType: EntityType;
     return (
       <div role="status" aria-live="polite" className="flex flex-col gap-sm">
         <span className="sr-only">Loading activity</span>
-        <div className="h-6 w-2/3 bg-light-surface-container rounded-sm animate-pulse" aria-hidden />
-        <div className="h-6 w-1/2 bg-light-surface-container rounded-sm animate-pulse" aria-hidden />
+        <div
+          className="h-6 w-2/3 bg-light-surface-container rounded-sm animate-pulse"
+          aria-hidden
+        />
+        <div
+          className="h-6 w-1/2 bg-light-surface-container rounded-sm animate-pulse"
+          aria-hidden
+        />
       </div>
     );
   }
@@ -100,11 +112,18 @@ export function ActivityFeed({ entityType, entityId }: { entityType: EntityType;
 
   return (
     <section aria-label="Activity feed" className="flex flex-col gap-md">
-      <form onSubmit={addActivity} className="flex flex-col gap-sm bg-light-surface border border-light-outline rounded p-md">
+      <form
+        onSubmit={addActivity}
+        className="flex flex-col gap-sm bg-light-surface border border-light-outline rounded p-md"
+      >
         <div className="flex flex-col sm:flex-row gap-sm">
           <label className="flex flex-col gap-xs sm:w-[140px]">
             <span className="font-label text-label-md text-light-on-surface">Type</span>
-            <select value={type} onChange={(event) => setType(event.target.value as TaskType)} className={fieldClass}>
+            <select
+              value={type}
+              onChange={(event) => setType(event.target.value as TaskType)}
+              className={fieldClass}
+            >
               {TASK_TYPES.map((option) => (
                 <option key={option} value={option}>
                   {option}
@@ -125,10 +144,21 @@ export function ActivityFeed({ entityType, entityId }: { entityType: EntityType;
         </div>
         <div className="flex flex-col sm:flex-row gap-sm sm:items-end">
           <label className="flex flex-col gap-xs sm:w-[180px]">
-            <span className="font-label text-label-md text-light-on-surface">Due date (optional)</span>
-            <input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} className={fieldClass} />
+            <span className="font-label text-label-md text-light-on-surface">
+              Due date (optional)
+            </span>
+            <input
+              type="date"
+              value={dueDate}
+              onChange={(event) => setDueDate(event.target.value)}
+              className={fieldClass}
+            />
           </label>
-          <button type="submit" disabled={pending || !subject.trim()} className={primaryButtonClass}>
+          <button
+            type="submit"
+            disabled={pending || !subject.trim()}
+            className={primaryButtonClass}
+          >
             {pending ? 'Logging…' : 'Log activity'}
           </button>
         </div>
@@ -153,7 +183,9 @@ export function ActivityFeed({ entityType, entityId }: { entityType: EntityType;
               <div className="flex items-start gap-sm min-w-0">
                 <button
                   type="button"
-                  aria-label={task.status === 'done' ? `Reopen ${task.subject}` : `Mark ${task.subject} done`}
+                  aria-label={
+                    task.status === 'done' ? `Reopen ${task.subject}` : `Mark ${task.subject} done`
+                  }
                   onClick={() => void toggleDone(task)}
                   className="mt-[2px] shrink-0 text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change"
                 >

@@ -90,7 +90,9 @@ export function TasksDashboard() {
   const toggleDone = async (task: Task) => {
     setError('');
     try {
-      const updated = await updateTask(task.id, { status: task.status === 'done' ? 'open' : 'done' });
+      const updated = await updateTask(task.id, {
+        status: task.status === 'done' ? 'open' : 'done',
+      });
       setTasks((prev) =>
         // A completed task leaves the open view; an open one reappears there.
         statusFilter && statusFilter !== updated.status
@@ -116,8 +118,14 @@ export function TasksDashboard() {
     return (
       <div className="flex flex-col gap-md" role="status" aria-live="polite">
         <span className="sr-only">Loading tasks</span>
-        <div className="h-6 w-1/3 bg-light-surface-container rounded-sm animate-pulse" aria-hidden />
-        <div className="h-6 w-2/3 bg-light-surface-container rounded-sm animate-pulse" aria-hidden />
+        <div
+          className="h-6 w-1/3 bg-light-surface-container rounded-sm animate-pulse"
+          aria-hidden
+        />
+        <div
+          className="h-6 w-2/3 bg-light-surface-container rounded-sm animate-pulse"
+          aria-hidden
+        />
       </div>
     );
   }
@@ -215,9 +223,14 @@ export function TasksDashboard() {
                       key={task.id}
                       className="hover:bg-light-surface-container transition-colors duration-state-change"
                     >
-                      <td data-label="Subject" className="px-md py-md font-body text-body-md text-light-on-surface">
+                      <td
+                        data-label="Subject"
+                        className="px-md py-md font-body text-body-md text-light-on-surface"
+                      >
                         <span className="flex items-start justify-between gap-md">
-                          <span className={`break-words min-w-0 ${task.status === 'done' ? 'line-through text-light-on-surface-variant' : ''}`}>
+                          <span
+                            className={`break-words min-w-0 ${task.status === 'done' ? 'line-through text-light-on-surface-variant' : ''}`}
+                          >
                             {task.subject}
                             {task.notes && (
                               <span className="block font-body text-body-sm text-light-on-surface-variant">
@@ -228,7 +241,11 @@ export function TasksDashboard() {
                           <span className="flex items-center gap-xs shrink-0">
                             <button
                               type="button"
-                              aria-label={task.status === 'done' ? `Reopen ${task.subject}` : `Mark ${task.subject} done`}
+                              aria-label={
+                                task.status === 'done'
+                                  ? `Reopen ${task.subject}`
+                                  : `Mark ${task.subject} done`
+                              }
                               onClick={() => void toggleDone(task)}
                               className="text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change"
                             >
@@ -248,16 +265,28 @@ export function TasksDashboard() {
                           </span>
                         </span>
                       </td>
-                      <td data-label="Type" className="px-md py-md font-body text-body-md text-light-on-surface-variant uppercase">
+                      <td
+                        data-label="Type"
+                        className="px-md py-md font-body text-body-md text-light-on-surface-variant uppercase"
+                      >
                         {task.type}
                       </td>
-                      <td data-label="Due" className="px-md py-md font-body text-body-md text-light-on-surface">
+                      <td
+                        data-label="Due"
+                        className="px-md py-md font-body text-body-md text-light-on-surface"
+                      >
                         {task.due_date || '—'}
                       </td>
-                      <td data-label="Assignee" className="px-md py-md font-body text-body-md text-light-on-surface-variant">
+                      <td
+                        data-label="Assignee"
+                        className="px-md py-md font-body text-body-md text-light-on-surface-variant"
+                      >
                         {task.assigned_to || '—'}
                       </td>
-                      <td data-label="Linked to" className="px-md py-md font-body text-body-md text-light-on-surface">
+                      <td
+                        data-label="Linked to"
+                        className="px-md py-md font-body text-body-md text-light-on-surface"
+                      >
                         {href ? (
                           <Link href={href} className="hover:underline underline-offset-2">
                             {task.entity_type} {task.entity_id?.slice(0, 8) ?? ''}
@@ -316,7 +345,9 @@ function AddTaskModal({
   const [assignedTo, setAssignedTo] = useState('');
   const [entityType, setEntityType] = useState<EntityType | ''>('');
   const [entityId, setEntityId] = useState('');
-  const [entityOptions, setEntityOptions] = useState<Record<string, Array<{ id: string; name: string }>>>({});
+  const [entityOptions, setEntityOptions] = useState<
+    Record<string, Array<{ id: string; name: string }>>
+  >({});
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
 
@@ -382,7 +413,11 @@ function AddTaskModal({
         <div className="flex flex-col sm:flex-row gap-md">
           <label className="flex flex-col gap-xs sm:w-[140px]">
             <span className="font-label text-label-md text-light-on-surface">Type</span>
-            <select value={type} onChange={(event) => setType(event.target.value as TaskType)} className={fieldClass}>
+            <select
+              value={type}
+              onChange={(event) => setType(event.target.value as TaskType)}
+              className={fieldClass}
+            >
               {TASK_TYPES.map((option) => (
                 <option key={option} value={option}>
                   {option}
@@ -403,15 +438,29 @@ function AddTaskModal({
         </div>
         <label className="flex flex-col gap-xs">
           <span className="font-label text-label-md text-light-on-surface">Notes (optional)</span>
-          <textarea value={notes} onChange={(event) => setNotes(event.target.value)} rows={3} className={fieldClass} />
+          <textarea
+            value={notes}
+            onChange={(event) => setNotes(event.target.value)}
+            rows={3}
+            className={fieldClass}
+          />
         </label>
         <div className="flex flex-col sm:flex-row gap-md">
           <label className="flex flex-col gap-xs sm:w-[180px]">
-            <span className="font-label text-label-md text-light-on-surface">Due date (optional)</span>
-            <input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} className={fieldClass} />
+            <span className="font-label text-label-md text-light-on-surface">
+              Due date (optional)
+            </span>
+            <input
+              type="date"
+              value={dueDate}
+              onChange={(event) => setDueDate(event.target.value)}
+              className={fieldClass}
+            />
           </label>
           <label className="flex flex-col gap-xs flex-1">
-            <span className="font-label text-label-md text-light-on-surface">Assigned to (optional)</span>
+            <span className="font-label text-label-md text-light-on-surface">
+              Assigned to (optional)
+            </span>
             <input
               type="text"
               value={assignedTo}
@@ -423,7 +472,9 @@ function AddTaskModal({
         </div>
         <div className="flex flex-col sm:flex-row gap-md">
           <label className="flex flex-col gap-xs sm:w-[140px]">
-            <span className="font-label text-label-md text-light-on-surface">Linked to (optional)</span>
+            <span className="font-label text-label-md text-light-on-surface">
+              Linked to (optional)
+            </span>
             <select
               value={entityType}
               onChange={(event) => {
@@ -470,7 +521,11 @@ function AddTaskModal({
           >
             Cancel
           </button>
-          <button type="submit" disabled={pending || !subject.trim()} className={primaryButtonClass}>
+          <button
+            type="submit"
+            disabled={pending || !subject.trim()}
+            className={primaryButtonClass}
+          >
             {pending ? 'Creating…' : 'Create task'}
           </button>
         </div>

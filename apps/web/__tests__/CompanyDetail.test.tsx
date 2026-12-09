@@ -27,7 +27,16 @@ const company = {
 };
 
 const contactsEnvelope = {
-  data: [{ id: 'ct_1', name: 'Ada Lovelace', email: 'ada@acme.com', title: 'CTO', company_id: 'co_1', created_at: '2026-01-01T00:00:00Z' }],
+  data: [
+    {
+      id: 'ct_1',
+      name: 'Ada Lovelace',
+      email: 'ada@acme.com',
+      title: 'CTO',
+      company_id: 'co_1',
+      created_at: '2026-01-01T00:00:00Z',
+    },
+  ],
   meta: { page: 1, limit: 50, total: 1 },
 };
 
@@ -75,7 +84,11 @@ function jsonResponse(url: string, init?: RequestInit) {
   if (urlText === '/api/companies/co_1') {
     if (init?.method === 'PATCH') {
       const body = JSON.parse(String(init.body)) as { name?: string };
-      return { ok: true, status: 200, json: async () => ({ ...company, name: body.name ?? company.name }) };
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ...company, name: body.name ?? company.name }),
+      };
     }
 
     return { ok: true, status: 200, json: async () => company };
@@ -99,7 +112,9 @@ describe('company detail — record, links, activity feed', () => {
   beforeEach(() => {
     sessionStorage.clear();
     sessionStorage.setItem('ef_jwt', 'test-jwt');
-    fetchMock = vi.fn((url: string, init?: RequestInit) => Promise.resolve(jsonResponse(url, init)));
+    fetchMock = vi.fn((url: string, init?: RequestInit) =>
+      Promise.resolve(jsonResponse(url, init)),
+    );
     vi.stubGlobal('fetch', fetchMock);
   });
 
@@ -123,9 +138,7 @@ describe('company detail — record, links, activity feed', () => {
     expect(screen.queryByText('Someone else')).toBeNull();
 
     await waitFor(() => {
-      const feedCall = fetchMock.mock.calls.find(([url]) =>
-        String(url).startsWith('/api/tasks?'),
-      );
+      const feedCall = fetchMock.mock.calls.find(([url]) => String(url).startsWith('/api/tasks?'));
       expect(feedCall).toBeDefined();
     });
     const feedUrl = String(
@@ -143,7 +156,9 @@ describe('company detail — record, links, activity feed', () => {
     fireEvent.click(screen.getByRole('button', { name: /edit/i }));
     const dialog = await screen.findByRole('dialog', { name: /edit company/i });
 
-    fireEvent.change(within(dialog).getByLabelText('Company name'), { target: { value: 'Acme Systems Ltd' } });
+    fireEvent.change(within(dialog).getByLabelText('Company name'), {
+      target: { value: 'Acme Systems Ltd' },
+    });
     fireEvent.click(within(dialog).getByRole('button', { name: /save changes/i }));
 
     await waitFor(() => {
@@ -163,7 +178,11 @@ describe('company detail — record, links, activity feed', () => {
   it('a foreign or deleted company renders the not-found state', async () => {
     fetchMock.mockImplementation((url: string) => {
       if (String(url) === '/api/companies/co_1') {
-        return Promise.resolve({ ok: false, status: 404, json: async () => ({ error: 'not_found' }) });
+        return Promise.resolve({
+          ok: false,
+          status: 404,
+          json: async () => ({ error: 'not_found' }),
+        });
       }
 
       return Promise.resolve(jsonResponse(url));

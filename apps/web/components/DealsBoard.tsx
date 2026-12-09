@@ -25,7 +25,13 @@ import { Icon } from '@/components/icons';
  * further moves — the API answers 409, and the board disables the controls
  * ahead of time.
  */
-export function DealsBoard({ filter = '', focusDealId = '' }: { filter?: string; focusDealId?: string }) {
+export function DealsBoard({
+  filter = '',
+  focusDealId = '',
+}: {
+  filter?: string;
+  focusDealId?: string;
+}) {
   const [deals, setDeals] = useState<Deal[]>([]);
   const [companies, setCompanies] = useState<Record<string, string>>({});
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -93,8 +99,14 @@ export function DealsBoard({ filter = '', focusDealId = '' }: { filter?: string;
     return (
       <div className="flex flex-col gap-md" role="status" aria-live="polite">
         <span className="sr-only">Loading deals</span>
-        <div className="h-24 w-full bg-light-surface-container rounded-sm animate-pulse" aria-hidden />
-        <div className="h-24 w-2/3 bg-light-surface-container rounded-sm animate-pulse" aria-hidden />
+        <div
+          className="h-24 w-full bg-light-surface-container rounded-sm animate-pulse"
+          aria-hidden
+        />
+        <div
+          className="h-24 w-2/3 bg-light-surface-container rounded-sm animate-pulse"
+          aria-hidden
+        />
       </div>
     );
   }
@@ -322,7 +334,11 @@ function AddDealModal({
         </label>
         <label className="flex flex-col gap-xs">
           <span className="font-label text-label-md text-light-on-surface">Company (optional)</span>
-          <select value={companyId} onChange={(event) => setCompanyId(event.target.value)} className={fieldClass}>
+          <select
+            value={companyId}
+            onChange={(event) => setCompanyId(event.target.value)}
+            className={fieldClass}
+          >
             <option value="">No company</option>
             {companies.map((company) => (
               <option key={company.id} value={company.id}>
@@ -332,7 +348,9 @@ function AddDealModal({
           </select>
         </label>
         <label className="flex flex-col gap-xs">
-          <span className="font-label text-label-md text-light-on-surface">Value in USD (optional)</span>
+          <span className="font-label text-label-md text-light-on-surface">
+            Value in USD (optional)
+          </span>
           <input
             type="number"
             min="0"
@@ -345,7 +363,9 @@ function AddDealModal({
           />
         </label>
         <label className="flex flex-col gap-xs">
-          <span className="font-label text-label-md text-light-on-surface">Close date (optional)</span>
+          <span className="font-label text-label-md text-light-on-surface">
+            Close date (optional)
+          </span>
           <input
             type="date"
             value={closeDate}

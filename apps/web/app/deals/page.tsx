@@ -77,7 +77,9 @@ function FocusedDeals({ filter }: { filter: string }) {
     }
     // The board loads asynchronously; give the card a beat to mount.
     const timer = window.setTimeout(() => {
-      document.getElementById(`deal-${CSS.escape(dealId)}`)?.scrollIntoView({ block: 'nearest', inline: 'center' });
+      document
+        .getElementById(`deal-${CSS.escape(dealId)}`)
+        ?.scrollIntoView({ block: 'nearest', inline: 'center' });
     }, 400);
 
     return () => window.clearTimeout(timer);

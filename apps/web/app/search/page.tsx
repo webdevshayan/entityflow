@@ -26,8 +26,14 @@ export default function SearchPage() {
           fallback={
             <div className="flex flex-col gap-md" role="status" aria-live="polite">
               <span className="sr-only">Loading search</span>
-              <div className="h-6 w-1/3 bg-light-surface-container rounded-sm animate-pulse" aria-hidden />
-              <div className="h-6 w-2/3 bg-light-surface-container rounded-sm animate-pulse" aria-hidden />
+              <div
+                className="h-6 w-1/3 bg-light-surface-container rounded-sm animate-pulse"
+                aria-hidden
+              />
+              <div
+                className="h-6 w-2/3 bg-light-surface-container rounded-sm animate-pulse"
+                aria-hidden
+              />
             </div>
           }
         >
