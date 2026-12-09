@@ -1,3 +1,6 @@
+// Package search implements the grouped global search across the CRM entity
+// families (leads, companies, contacts, deals, tasks): one tenant-filtered
+// query fans out to each store and returns capped, grouped results.
 package search
 
 import (
@@ -124,12 +127,4 @@ func emptyGroups() map[string]any {
 		"deals":     []deals.Deal{},
 		"tasks":     []tasks.Task{},
 	}
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-
-	return b
 }

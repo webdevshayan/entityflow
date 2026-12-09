@@ -1,3 +1,8 @@
+// Package agents implements the deterministic CRM agent layer: rule-based
+// agents over the stored leads, deals and tasks — lead scoring, deal-risk
+// assessment, next-best-action suggestions and auto-task drafts — plus the
+// run-log store and HTTP surface in this package's siblings. No external AI
+// calls: the same stored state always yields the same output.
 package agents
 
 import (
@@ -291,7 +296,7 @@ type TaskDraft struct {
 // AutoTaskDrafts proposes follow-up tasks for the at-risk deals (medium and
 // high only — low-risk deals do not need an automated nudge) that do not
 // already carry an open follow-up. Input must be tenant-filtered.
-func AutoTaskDrafts(now time.Time, risky []DealRiskItem, taskList []tasks.Task, stallDays int) []TaskDraft {
+func AutoTaskDrafts(now time.Time, risky []DealRiskItem, taskList []tasks.Task, _ int) []TaskDraft {
 	openFollowUp := map[string]bool{}
 	for _, task := range taskList {
 		if task.Status == string(tasks.StatusOpen) &&

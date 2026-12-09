@@ -1,3 +1,6 @@
+// Package tasks implements the tenant-scoped activities & tasks layer of the
+// CRM: calls, emails, notes, and to-dos with due dates, attached to any CRM
+// entity (lead, company, contact, deal) and consumable by the agent layer.
 package tasks
 
 import (
@@ -9,13 +12,10 @@ import (
 	"github.com/webdevshayan/entityflow/apps/api/internal/ids"
 )
 
-// Package tasks implements the tenant-scoped activities & tasks layer of the
-// CRM: calls, emails, notes, and to-dos with due dates, attached to any CRM
-// entity (lead, company, contact, deal) and consumable by the agent layer.
-
 // Kind is the closed task-type list the UI and the API both validate.
 type Kind string
 
+// Task kind values.
 const (
 	KindCall  Kind = "call"
 	KindEmail Kind = "email"
@@ -36,6 +36,7 @@ func ValidKind(k string) bool {
 // Status is the closed status list: open (default) and done.
 type Status string
 
+// Task status values.
 const (
 	StatusOpen Status = "open"
 	StatusDone Status = "done"

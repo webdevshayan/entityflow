@@ -1,3 +1,7 @@
+// Package activities implements the tenant-scoped activity feed: the merged
+// timeline of stage changes, completed tasks, notes, and agent runs that the
+// CRM detail pages render. Writers are the other packages through their
+// wiring decorators; the HTTP surface is read-only (GET /api/activities).
 package activities
 
 import (
@@ -8,14 +12,10 @@ import (
 	"github.com/webdevshayan/entityflow/apps/api/internal/ids"
 )
 
-// Package activities implements the tenant-scoped activity feed: the merged
-// timeline of stage changes, completed tasks, notes, and agent runs that the
-// CRM detail pages render. Writers are the other packages through their
-// wiring decorators; the HTTP surface is read-only (GET /api/activities).
-
 // Kind is the closed activity-type list the feed renders.
 type Kind string
 
+// Activity kind values recorded in the feed.
 const (
 	KindStageChange Kind = "stage_change"
 	KindTaskDone    Kind = "task_done"

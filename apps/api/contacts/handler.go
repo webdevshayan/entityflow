@@ -1,3 +1,7 @@
+// Package contacts implements the tenant-scoped contact records of the CRM
+// and their HTTP surface: CRUD and pagination with the same body/field caps
+// as the leads handler. Mounted behind auth — every query is filtered by the
+// verified JWT sub as the tenant id.
 package contacts
 
 import (

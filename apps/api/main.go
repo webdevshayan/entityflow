@@ -126,7 +126,7 @@ type stageChangeRecorder struct {
 }
 
 func (r stageChangeRecorder) Update(tenantID, id string, patch deals.Patch) (deals.Deal, error) {
-	before, beforeErr := r.Store.Get(tenantID, id)
+	before, beforeErr := r.Get(tenantID, id)
 	updated, err := r.Store.Update(tenantID, id, patch)
 	if err == nil && beforeErr == nil && updated.Stage != before.Stage {
 		r.activities.Record(activities.Activity{
@@ -149,7 +149,7 @@ type taskStatusRecorder struct {
 }
 
 func (r taskStatusRecorder) Update(tenantID, id string, patch tasks.Patch) (tasks.Task, error) {
-	before, beforeErr := r.Store.Get(tenantID, id)
+	before, beforeErr := r.Get(tenantID, id)
 	updated, err := r.Store.Update(tenantID, id, patch)
 	if err == nil && beforeErr == nil && updated.Status != before.Status && updated.Status == string(tasks.StatusDone) {
 		r.activities.Record(activities.Activity{

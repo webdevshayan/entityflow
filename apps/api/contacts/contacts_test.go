@@ -32,7 +32,7 @@ func post(srv *httptest.Server, method, target, body string) *http.Response {
 
 func decode(t *testing.T, resp *http.Response) map[string]any {
 	t.Helper()
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	var out map[string]any
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {

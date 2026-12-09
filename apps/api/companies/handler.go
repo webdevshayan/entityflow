@@ -1,3 +1,7 @@
+// Package companies implements the tenant-scoped company records of the CRM
+// and their HTTP surface: CRUD and pagination, with provenance links back to
+// the lead rows they were converted from. Mounted behind auth — every query
+// is filtered by the verified JWT sub as the tenant id.
 package companies
 
 import (

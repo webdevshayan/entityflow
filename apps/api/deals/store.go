@@ -1,3 +1,7 @@
+// Package deals implements the tenant-scoped sales pipeline: deals with
+// explicit stages (kanban board), stage-entry timestamps for the stall
+// timers the agent layer uses, and value kept in integer cents so no float
+// money ever reaches the wire.
 package deals
 
 import (
@@ -9,15 +13,11 @@ import (
 	"github.com/webdevshayan/entityflow/apps/api/internal/ids"
 )
 
-// Package deals implements the tenant-scoped sales pipeline: deals with
-// explicit stages (kanban board), stage-entry timestamps for the stall
-// timers the agent layer uses, and value kept in integer cents so no float
-// money ever reaches the wire.
-
 // Stage is one pipeline column. The stage list is deliberately short and
 // closed — the kanban UI and the deal-risk agent both depend on it.
 type Stage string
 
+// Deal stage values; Stages below is the canonical pipeline order.
 const (
 	StageNew         Stage = "new"
 	StageQualified   Stage = "qualified"
