@@ -9,6 +9,7 @@ export { EyeOnIcon } from './eye-on';
 export { FolderIcon } from './folder-default';
 export { HeadphonesIcon } from './headphones';
 export { LinkChainHorizontalIcon } from './link-chain-horizontal';
+export { MenuIcon } from './menu';
 export { MultipleCrossCancelIcon } from './multiple-cross-cancel-default';
 export { PlusIcon } from './plus-default';
 export { RefreshIcon } from './refresh';
