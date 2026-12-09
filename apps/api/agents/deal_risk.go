@@ -2,6 +2,7 @@
 // over the tenant's open deals. Every non-terminal deal is checked against
 // the automation thresholds (see automation.go) plus close-date and
 // high-value signals; anything flagged comes back with reasons.
+
 package agents
 
 import (

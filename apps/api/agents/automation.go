@@ -8,6 +8,7 @@
 // thresholds shrink as a deal advances: late-stage deals are hotter and go
 // stale sooner. All thresholds are deterministic constants — no clock
 // configuration, no external signals.
+
 package agents
 
 import "github.com/webdevshayan/entityflow/apps/api/crm"

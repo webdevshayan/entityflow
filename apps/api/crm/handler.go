@@ -3,6 +3,7 @@
 // per-entity activity feed filters) and global search. One handler struct
 // per resource, each mounted behind auth.RequireAuth — the handlers read
 // the verified JWT sub as the tenant, exactly like the leads handlers.
+
 package crm
 
 import (

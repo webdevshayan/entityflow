@@ -22,6 +22,8 @@ import (
 // move API (PATCH /api/deals/{id}/stage) validates against this set.
 type DealStage string
 
+// Deal pipeline stage values, discovery through closed; Stages below is
+// their canonical order.
 const (
 	StageDiscovery   DealStage = "discovery"
 	StageQualified   DealStage = "qualified"
@@ -46,10 +48,12 @@ func ValidStage(s string) bool {
 	return false
 }
 
-// Entity types a task can be filed against. "lead" keeps the activity feed
-// wired to the original leads data model.
+// EntityType is the kind of entity a task is filed against (the
+// entity_type link value). "lead" keeps the activity feed wired to the
+// original leads data model.
 type EntityType string
 
+// EntityType values a task can be filed against.
 const (
 	EntityLead    EntityType = "lead"
 	EntityCompany EntityType = "company"
@@ -67,9 +71,11 @@ func ValidEntityType(t string) bool {
 	return false
 }
 
-// Activity types for tasks, per the CRM contract: call, email, note.
+// TaskType is the activity type of a task, per the CRM contract: call,
+// email, note.
 type TaskType string
 
+// TaskType (activity) values for tasks.
 const (
 	TaskCall  TaskType = "call"
 	TaskEmail TaskType = "email"

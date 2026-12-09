@@ -2,6 +2,7 @@
 // rule score over the stored leads — recency (how fresh the record is) and
 // engagement (how much the lead has been worked). No external AI calls; the
 // score is computed from the stored fields only.
+
 package agents
 
 import (
