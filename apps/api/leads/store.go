@@ -5,6 +5,7 @@ package leads
 
 import (
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -63,6 +64,9 @@ type Store interface {
 	Get(tenantID, id string) (Lead, error)
 	Update(tenantID, id string, patch LeadPatch) (Lead, error)
 	Delete(tenantID, id string) error
+	// Search returns newest-first matches across name/company/email/notes
+	// (the global search endpoint fans out over it).
+	Search(tenantID, query string) []Lead
 }
 
 // InMemoryStore is a process-local store guarded by a mutex, keyed by tenant
@@ -203,6 +207,30 @@ func (s *InMemoryStore) Delete(tenantID, id string) error {
 	}
 
 	return ErrNotFound
+}
+
+// Search returns the tenant's leads whose name, company, email or notes
+// contain the query as a case-insensitive substring, newest first. An empty
+// query matches nothing.
+func (s *InMemoryStore) Search(tenantID, query string) []Lead {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return nil
+	}
+	items := s.byTenant[tenantID]
+	out := []Lead{}
+	for i := len(items) - 1; i >= 0; i-- {
+		lead := items[i]
+		hay := strings.ToLower(lead.Name + "\n" + lead.Company + "\n" + lead.Email + "\n" + lead.Notes)
+		if strings.Contains(hay, q) {
+			out = append(out, lead)
+		}
+	}
+
+	return out
 }
 
 // findLead is the shared repository helper every single-row query goes

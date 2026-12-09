@@ -12,14 +12,21 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/webdevshayan/entityflow/apps/api/activities"
+	"github.com/webdevshayan/entityflow/apps/api/agents"
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/chat"
+	"github.com/webdevshayan/entityflow/apps/api/companies"
+	"github.com/webdevshayan/entityflow/apps/api/contacts"
+	"github.com/webdevshayan/entityflow/apps/api/deals"
 	"github.com/webdevshayan/entityflow/apps/api/internal/httputil"
 	"github.com/webdevshayan/entityflow/apps/api/internal/limiter"
 	"github.com/webdevshayan/entityflow/apps/api/internal/llm"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
 	"github.com/webdevshayan/entityflow/apps/api/leads/upload"
 	"github.com/webdevshayan/entityflow/apps/api/resolve"
+	"github.com/webdevshayan/entityflow/apps/api/search"
+	"github.com/webdevshayan/entityflow/apps/api/tasks"
 )
 
 // NewMux wires every API route in one place so routing stays flat and easy
@@ -54,8 +61,107 @@ func NewMux(store auth.UserStore, leadsStore leads.Store, chatProvider llm.Clien
 	)
 	mux.Handle("/api/resolve", auth.RequireAuth(secret)(rateLimited(resolveLimiterFromEnv(), resolve.NewHandler(leadsStore, provider, log.Default()))))
 
+	// Day-3 CRM flagship: companies, contacts, deals (kanban pipeline),
+	// tasks + activities feed, global search, and the deterministic agent
+	// layer. The stores are constructed here — the same pattern the resolve
+	// provider uses — so NewMux's signature (and every existing test and
+	// contract test) stays stable; the SQL implementations land behind the
+	// same Store interfaces with the persistence work.
+	companiesStore := companies.NewInMemoryStore()
+	contactsStore := contacts.NewInMemoryStore()
+	dealsStore := deals.NewInMemoryStore()
+	tasksStore := tasks.NewInMemoryStore()
+	activitiesStore := activities.NewInMemoryStore()
+
+	companiesAPI := auth.RequireAuth(secret)(companies.NewCompaniesHandler(companiesStore))
+	mux.Handle("/api/companies", companiesAPI)
+	mux.Handle("/api/companies/", companiesAPI)
+
+	contactsAPI := auth.RequireAuth(secret)(contacts.NewContactsHandler(contactsStore))
+	mux.Handle("/api/contacts", contactsAPI)
+	mux.Handle("/api/contacts/", contactsAPI)
+
+	// The deals and tasks stores ride their activity-recording decorators so
+	// the feed observes stage transitions and task completions without
+	// either CRM package importing the feed.
+	dealsAPI := auth.RequireAuth(secret)(deals.NewDealsHandler(stageChangeRecorder{Store: dealsStore, activities: activitiesStore}))
+	mux.Handle("/api/deals", dealsAPI)
+	mux.Handle("/api/deals/", dealsAPI)
+
+	tasksAPI := auth.RequireAuth(secret)(tasks.NewTasksHandler(taskStatusRecorder{Store: tasksStore, activities: activitiesStore}))
+	mux.Handle("/api/tasks", tasksAPI)
+	mux.Handle("/api/tasks/", tasksAPI)
+
+	activitiesAPI := auth.RequireAuth(secret)(activities.NewActivitiesHandler(activitiesStore))
+	mux.Handle("/api/activities", activitiesAPI)
+	mux.Handle("/api/activities/", activitiesAPI)
+
+	mux.Handle("/api/search", auth.RequireAuth(secret)(search.NewSearchHandler(search.Deps{
+		Leads:     leadsStore,
+		Companies: companiesStore,
+		Contacts:  contactsStore,
+		Deals:     dealsStore,
+		Tasks:     tasksStore,
+	})))
+
+	// Deterministic agent layer: POST /api/agent/run dispatches, GET
+	// /api/agent/runs lists the run log. No LLM, no server-side keys —
+	// every value is derived from stored CRM state.
+	mux.Handle("/api/agent/", auth.RequireAuth(secret)(agents.NewAgentsHandler(agents.Deps{
+		Leads:      leadsStore,
+		Deals:      dealsStore,
+		Tasks:      tasksStore,
+		Activities: activitiesStore,
+	}, agents.NewInMemoryRunStore())))
+
 	// Security headers ride on every response (issue #13).
 	return securityHeaders(mux)
+}
+
+// stageChangeRecorder wraps the deals store and writes a feed activity on
+// every real stage transition — the wire between the pipeline and the feed.
+type stageChangeRecorder struct {
+	deals.Store
+	activities activities.Store
+}
+
+func (r stageChangeRecorder) Update(tenantID, id string, patch deals.Patch) (deals.Deal, error) {
+	before, beforeErr := r.Store.Get(tenantID, id)
+	updated, err := r.Store.Update(tenantID, id, patch)
+	if err == nil && beforeErr == nil && updated.Stage != before.Stage {
+		r.activities.Record(activities.Activity{
+			TenantID:   tenantID,
+			Kind:       string(activities.KindStageChange),
+			Message:    updated.Title + ": " + before.Stage + " -> " + updated.Stage,
+			EntityType: "deal",
+			EntityID:   updated.ID,
+		})
+	}
+
+	return updated, err
+}
+
+// taskStatusRecorder wraps the tasks store and writes a feed activity when
+// a task closes (open -> done).
+type taskStatusRecorder struct {
+	tasks.Store
+	activities activities.Store
+}
+
+func (r taskStatusRecorder) Update(tenantID, id string, patch tasks.Patch) (tasks.Task, error) {
+	before, beforeErr := r.Store.Get(tenantID, id)
+	updated, err := r.Store.Update(tenantID, id, patch)
+	if err == nil && beforeErr == nil && updated.Status != before.Status && updated.Status == string(tasks.StatusDone) {
+		r.activities.Record(activities.Activity{
+			TenantID:   tenantID,
+			Kind:       string(activities.KindTaskDone),
+			Message:    "Completed: " + updated.Title,
+			EntityType: "task",
+			EntityID:   updated.ID,
+		})
+	}
+
+	return updated, err
 }
 
 // envOrDefault reads an env var, falling back when unset or blank.
