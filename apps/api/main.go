@@ -52,10 +52,15 @@ func NewMux(
 	// outranks the /api/auth/ subtree and carries its own RequireAuth.
 	mux.Handle("GET /api/auth/me", auth.RequireAuth(store, secret)(auth.MeHandler()))
 
+	// One recorder serves every guarded mutation surface (CRM, teams, leads,
+	// upload, resolve, agents): the ledger is advisory and the recorder is
+	// stateless apart from the append-failure counter (issue #64 remainder).
+	auditor := audit.NewRecorder(auditStore)
+
 	// Teams: workspaces with member roles (owner > admin > member > viewer).
 	// The handler enforces the permission walls; RequireAuth supplies the
 	// verified identity it authorizes against.
-	teamsAPI := auth.RequireAuth(store, secret)(teams.NewHandler(teamsStore, store))
+	teamsAPI := auth.RequireAuth(store, secret)(teams.NewHandler(teamsStore, store, auditor))
 	mux.Handle("/api/teams", teamsAPI)
 	mux.Handle("/api/teams/", teamsAPI)
 
@@ -71,14 +76,14 @@ func NewMux(
 
 	// One composed handler for both the exact path (create/list) and the
 	// {id} subtree (get/patch/delete); the leads mux routes by method.
-	leadsAPI := auth.RequireAuth(store, secret)(leads.NewLeadsHandler(leadsStore))
+	leadsAPI := auth.RequireAuth(store, secret)(leads.NewLeadsHandler(leadsStore, auditor))
 	mux.Handle("/api/leads", leadsAPI)
 	mux.Handle("/api/leads/", leadsAPI)
 
 	// CSV bulk import; the exact-with-method pattern outranks the
 	// /api/leads/ subtree above. Not an LLM route — the per-client IP
 	// budget stays (large bodies re-parse per request).
-	mux.Handle("/api/leads/upload", auth.RequireAuth(store, secret)(rateLimited(uploadLimiterFromEnv(), upload.NewHandler(leadsStore))))
+	mux.Handle("/api/leads/upload", auth.RequireAuth(store, secret)(rateLimited(uploadLimiterFromEnv(), upload.NewHandler(leadsStore, auditor))))
 
 	// LLM entity resolution: the provider client talks to any
 	// OpenAI-compatible backend (LLM_BASE_URL / LLM_MODEL) with the user's
@@ -98,7 +103,7 @@ func NewMux(
 		envOrDefault("LLM_MODEL", "gpt-4o-mini"),
 		15*time.Second,
 	)
-	resolveAPI := resolve.NewHandler(leadsStore, provider, log.Default())
+	resolveAPI := resolve.NewHandler(leadsStore, provider, log.Default(), auditor)
 	resolveBudget := resolveLimiterFromEnv()
 	mux.Handle("/api/resolve", auth.RequireAuth(store, secret)(tenantLimited(resolveBudget, resolveAPI)))
 	mux.Handle("POST /api/resolve/suggestions/{id}/merge", auth.RequireAuth(store, secret)(tenantLimited(resolveBudget, resolveAPI)))
@@ -109,7 +114,6 @@ func NewMux(
 	// tasks/activities (with the per-entity activity feed), all sharing
 	// one tenant-scoped store over the leads data model. The auditor wires
 	// issue #64's mutation ledger into every CRM mutation handler.
-	auditor := audit.NewRecorder(auditStore)
 	companiesAPI := auth.RequireAuth(store, secret)(crm.NewCompaniesHandler(crmStore, auditor))
 	mux.Handle("/api/companies", companiesAPI)
 	mux.Handle("/api/companies/", companiesAPI)
@@ -127,8 +131,16 @@ func NewMux(
 	// Deterministic server-side agents (no external AI calls, no keys):
 	// the dispatcher shares the CRM and leads stores and keeps the run log
 	// plus the mutation ledger for every run (and every task it creates).
+	// Every run mutates stores and appends ledger rows, so POST
+	// /api/agent/run sits behind a per-tenant fixed-window budget like the
+	// other expensive routes (issue #66 follow-up of the #64 remainder);
+	// the reads (GET /api/agent/runs, GET /api/agent/runs/{id}) stay
+	// outside it. The exact-method pattern wins over the subtree, so only
+	// the run endpoint spends budget.
 	dispatcher := agents.NewDispatcher(crmStore, leadsStore).WithAudit(auditStore)
-	mux.Handle("/api/agent/", auth.RequireAuth(store, secret)(agents.NewHandler(dispatcher)))
+	agentsAPI := agents.NewHandler(dispatcher)
+	mux.Handle("POST /api/agent/run", auth.RequireAuth(store, secret)(tenantLimited(agentRunLimiterFromEnv(), agentsAPI)))
+	mux.Handle("/api/agent/", auth.RequireAuth(store, secret)(agentsAPI))
 
 	// Security headers ride on every response (issue #13).
 	return securityHeaders(mux)
@@ -281,6 +293,13 @@ func resolveLimiterFromEnv() *limiter.Limiter {
 // LLM call (issue #64).
 func chatLimiterFromEnv() *limiter.Limiter {
 	return limiterFromEnv("CHAT_RATE_LIMIT", "CHAT_RATE_LIMIT_WINDOW", 20)
+}
+
+// agentRunLimiterFromEnv reads the agent-run budget from the environment,
+// falling back to 30 runs per minute per tenant — each run mutates stores
+// and appends ledger rows (issue #66 follow-up of the #64 remainder).
+func agentRunLimiterFromEnv() *limiter.Limiter {
+	return limiterFromEnv("AGENT_RUN_RATE_LIMIT", "AGENT_RUN_RATE_LIMIT_WINDOW", 30)
 }
 
 // limiterFromEnv builds a fixed-window limiter from threshold/window env

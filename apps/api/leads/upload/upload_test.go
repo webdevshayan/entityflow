@@ -28,7 +28,7 @@ func mounted(t *testing.T) (http.Handler, *leads.InMemoryStore) {
 
 	store := leads.NewInMemoryStore()
 
-	return auth.RequireAuth(testUsers, testSecret)(upload.NewHandler(store)), store
+	return auth.RequireAuth(testUsers, testSecret)(upload.NewHandler(store, nil)), store
 }
 
 // testUsers backs RequireAuth in this package's tests: the middleware
