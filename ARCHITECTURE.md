@@ -30,8 +30,10 @@
                 └───────────┬──────┘
                             │ pooled connections
                    ┌────────▼─────────┐
-                   │ Postgres         │
-                   │ DATABASE_URL     │
+                   │ Turso libSQL     │
+                   │ DATABASE_URL +   │
+                   │ DATABASE_AUTH_   │
+                   │ TOKEN            │
                    └──────────────────┘
 ```
 
@@ -40,8 +42,8 @@
 | Container | Stack | Responsibility |
 | --- | --- | --- |
 | `apps/web` | Next.js 14, TypeScript, Tailwind; Vitest + RTL + Playwright | Login, leads dashboard, CSV upload UI, entity resolution view, chat, BYOK settings modal |
-| `apps/api` | Go 1.22 (chi), `pgx` | Auth (JWT), leads CRUD, CSV ingest, entity resolution orchestration, chat proxy |
-| Postgres | managed (e.g. Neon) | `DATABASE_URL`; tenants, leads, batches, suggestions, merges |
+| `apps/api` | Go 1.26 (net/http), libsql | Auth (JWT), leads CRUD, CSV ingest, entity resolution orchestration, chat proxy |
+| Turso libSQL | managed (Turso) | `DATABASE_URL` + `DATABASE_AUTH_TOKEN`; tenants, leads, batches, suggestions, merges |
 | LLM provider | user-chosen (OpenAI, Anthropic, …) | Called server-side, transiently, with the user's own key |
 
 ## 4. Request routing
@@ -92,6 +94,8 @@ agent_runs(id, tenant_id, agent,          -- lead-score|next-best-action|deal-ri
 
 Every table is tenant-scoped: queries filter on `tenant_id = jwt.sub`, enforced in a shared repository helper, never ad hoc. The current Go storage layer implements these collections as tenant-scoped in-memory stores (`crm.InMemoryStore`, `agents.InMemoryRunStore`) behind the same `Store` interfaces a SQL implementation would satisfy — schema and scoping rules above are the migration target.
 
+The schema lives in `apps/api/internal/db/migrations/` and is applied idempotently on every API start through the embedded migration runner (`internal/db.Migrate`), so serverless cold starts against Turso always converge to the current schema. Users and leads persist through `auth.SQLUserStore` / `leads.SQLStore`; `upload_batches`, `entity_suggestions`, and `merged_entities` are created by migration 0001 ahead of their stores' SQL conversion.
+
 ## 6. Entity resolution pipeline (BYOK)
 
 1. **Blocking** (deterministic, no LLM): normalize name/domain/email, group obvious candidates by shared tokens — cheap recall first.
@@ -117,7 +121,7 @@ Failure mapping: provider 5xx/timeout → `502` envelope; missing key → `401 b
 
 ## 9. Security checklist (OWASP)
 
-Rate limiting on `/api/auth/login` and AI endpoints (429 after threshold); strict input validation and CSV header validation; parameterized SQL only; security headers (CSP, HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`); JWT expiry enforced; dependency scanning (`govulncheck`, `npm audit`) in CI; secrets exist only as GitHub Actions / Vercel secrets (`VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`, `DATABASE_URL`, `JWT_SECRET`). Issue #13 turns this checklist into regression tests plus `ocr review` triage.
+Rate limiting on `/api/auth/login` and AI endpoints (429 after threshold); strict input validation and CSV header validation; parameterized SQL only; security headers (CSP, HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`); JWT expiry enforced; dependency scanning (`govulncheck`, `npm audit`) in CI; secrets exist only as GitHub Actions / Vercel secrets (`VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`, `DATABASE_URL`, `DATABASE_AUTH_TOKEN`, `JWT_SECRET`) and the database token rides the environment, never the URL. Issue #13 turns this checklist into regression tests plus `ocr review` triage.
 
 ## 10. Testing strategy
 
@@ -125,7 +129,7 @@ Pyramid: fast table-driven Go unit tests and Vitest/RTL component tests at the b
 
 ## 11. Deployment & environments
 
-GitHub Actions on push to `main`: lint + test both apps, then `vercel build/deploy --prod` using `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`. PRs get Vercel preview deployments. Runtime secrets (`DATABASE_URL`, `JWT_SECRET`) are configured in Vercel environment variables, never committed; the local path is `.env` (gitignored) seeded from `.env.example`.
+GitHub Actions on push to `main`: lint + test both apps, then `vercel build/deploy --prod` using `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`. PRs get Vercel preview deployments. Runtime secrets (`DATABASE_URL`, `DATABASE_AUTH_TOKEN`, `JWT_SECRET`) are configured in Vercel environment variables, never committed; the local path is `.env` (gitignored) seeded from `.env.example`.
 
 ## 12. Multi-provider BYOK (provider registry)
 
