@@ -82,7 +82,7 @@ func mounted(t *testing.T, provider resolve.Provider) (http.Handler, *leads.InMe
 
 	store := leads.NewInMemoryStore()
 	logBuf := &bytes.Buffer{}
-	handler := auth.RequireAuth(testSecret)(resolve.NewHandler(store, provider, log.New(logBuf, "", 0)))
+	handler := auth.RequireAuth(testUsers, testSecret)(resolve.NewHandler(store, provider, log.New(logBuf, "", 0)))
 
 	return handler, store, logBuf
 }
@@ -93,8 +93,28 @@ func providerFor(t *testing.T, srv *httptest.Server) resolve.Provider {
 	return resolve.NewHTTPProvider(srv.URL, "test-model", 50*time.Millisecond)
 }
 
+// testUsers backs RequireAuth in this package's tests: the middleware
+// re-loads the identity per request, so every synthetic subject signs its
+// token only after a matching user row exists.
+var testUsers = auth.NewInMemoryUserStore()
+
+// ensureTestUser seeds the user a test token names (lazy, idempotent).
+func ensureTestUser(t *testing.T, subject string) {
+	t.Helper()
+
+	if _, ok := testUsers.UserByID(subject); ok {
+		return
+	}
+	if err := testUsers.AddUser(auth.User{
+		ID: subject, Email: subject + "@test.local", PasswordHash: "not-a-real-hash", Role: auth.RoleMember,
+	}); err != nil {
+		t.Fatalf("seed test user %s: %v", subject, err)
+	}
+}
+
 func signToken(t *testing.T, subject string) string {
 	t.Helper()
+	ensureTestUser(t, subject)
 
 	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
 		Subject:   subject,

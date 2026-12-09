@@ -174,6 +174,7 @@ var (
 	ErrInvalidTaskType = errors.New("invalid task type")
 	ErrInvalidStatus   = errors.New("invalid task status")
 	ErrInvalidDate     = errors.New("invalid date")
+	ErrInvalidCursor   = errors.New("invalid cursor")
 )
 
 // Per-tenant record caps bound the in-memory footprint of any single
@@ -269,6 +270,13 @@ type Store interface {
 
 	CreateDeal(deal Deal) (Deal, error)
 	ListDeals(tenantID string, page, limit int, stage string) ([]Deal, int, error)
+
+	// Cursor (keyset) variants - issue #64: offset pagination serves
+	// duplicates or skips rows when inserts land between pages; these
+	// anchor each page on the last row's (created_at, id) pair instead.
+	// They return the page, the opaque next cursor ("" when the walk is
+	// done), and the filtered total, in (created_at DESC, id DESC) order.
+	ListDealsCursor(tenantID, stage, cursor string, limit int) ([]Deal, string, int, error)
 	GetDeal(tenantID, id string) (Deal, error)
 	UpdateDeal(tenantID, id string, patch DealPatch) (Deal, error)
 	MoveDealStage(tenantID, id string, stage DealStage) (Deal, error)
@@ -276,6 +284,7 @@ type Store interface {
 
 	CreateTask(task Task) (Task, error)
 	ListTasks(tenantID string, filter TaskFilter) ([]Task, int, error)
+	ListTasksCursor(tenantID string, filter TaskFilter, cursor string, limit int) ([]Task, string, int, error)
 	GetTask(tenantID, id string) (Task, error)
 	UpdateTask(tenantID, id string, patch TaskPatch) (Task, error)
 	DeleteTask(tenantID, id string) error
@@ -964,6 +973,182 @@ func findTask(items []Task, id string) (Task, error) {
 	}
 
 	return Task{}, ErrNotFound
+}
+
+// cursorMaxLimit is the page-size ceiling for the cursor listings; the
+// legacy page/limit endpoints keep their own paginate clamp.
+const cursorMaxLimit = 100
+
+// clampCursorLimit bounds a client-supplied page size to [1, cursorMaxLimit].
+func clampCursorLimit(limit int) int {
+	if limit < 1 {
+		return 1
+	}
+	if limit > cursorMaxLimit {
+		return cursorMaxLimit
+	}
+
+	return limit
+}
+
+// sortedDeals returns the tenant's deals in (created_at DESC, id DESC) -
+// the total order the keyset walk needs; the legacy reverse-walk listing
+// only orders by insertion time.
+func (s *InMemoryStore) sortedDeals(tenantID string) []Deal {
+	out := make([]Deal, len(s.deals[tenantID]))
+	copy(out, s.deals[tenantID])
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].ID > out[j].ID
+		}
+
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
+
+	return out
+}
+
+// sortedTasks returns the tenant's tasks in (created_at DESC, id DESC).
+func (s *InMemoryStore) sortedTasks(tenantID string) []Task {
+	out := make([]Task, len(s.tasks[tenantID]))
+	copy(out, s.tasks[tenantID])
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].ID > out[j].ID
+		}
+
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
+
+	return out
+}
+
+// ListDealsCursor serves one keyset page of the tenant's deals, optionally
+// filtered by pipeline stage. cursor "" starts the walk; a malformed cursor
+// is ErrInvalidCursor so the handler can 422 instead of silently restarting
+// the walk.
+func (s *InMemoryStore) ListDealsCursor(tenantID, stage, cursor string, limit int) ([]Deal, string, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	limit = clampCursorLimit(limit)
+
+	var anchorTS time.Time
+	var anchorID string
+	if cursor != "" {
+		ts, id, err := DecodeCursor(cursor)
+		if err != nil {
+			return nil, "", 0, ErrInvalidCursor
+		}
+		anchorTS, anchorID = ts, id
+	}
+
+	all := s.sortedDeals(tenantID)
+	// The total is the stage-filtered row count across the whole walk —
+	// stable on every page — while the keyset filter only positions the
+	// page inside it.
+	matching := 0
+	for _, deal := range all {
+		if stage != "" && deal.Stage != DealStage(stage) {
+			continue
+		}
+		matching++
+	}
+	items := []Deal{}
+	for _, deal := range all {
+		if stage != "" {
+			if !ValidStage(stage) {
+				return nil, "", 0, ErrInvalidStage
+			}
+			if deal.Stage != DealStage(stage) {
+				continue
+			}
+		}
+		if cursor != "" && !cursorKeyLess(deal.CreatedAt, deal.ID, anchorTS, anchorID) {
+			continue
+		}
+		items = append(items, deal)
+	}
+	total := matching
+	if len(items) > limit {
+		items = items[:limit]
+	}
+
+	next := ""
+	if len(items) == limit {
+		last := items[len(items)-1]
+		next = EncodeCursor(last.CreatedAt, last.ID)
+	}
+
+	return items, next, total, nil
+}
+
+// ListTasksCursor serves one keyset page of the tenant's tasks/activities
+// under the given filter - the activity feed's insert-safe listing.
+func (s *InMemoryStore) ListTasksCursor(tenantID string, filter TaskFilter, cursor string, limit int) ([]Task, string, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	limit = clampCursorLimit(limit)
+
+	var anchorTS time.Time
+	var anchorID string
+	if cursor != "" {
+		ts, id, err := DecodeCursor(cursor)
+		if err != nil {
+			return nil, "", 0, ErrInvalidCursor
+		}
+		anchorTS, anchorID = ts, id
+	}
+
+	all := s.sortedTasks(tenantID)
+	matching := 0
+	for _, task := range all {
+		if filter.Type != "" && string(task.Type) != filter.Type {
+			continue
+		}
+		if filter.Status != "" && task.Status != filter.Status {
+			continue
+		}
+		if filter.EntityType != "" && string(task.EntityType) != filter.EntityType {
+			continue
+		}
+		if filter.EntityID != "" && task.EntityID != filter.EntityID {
+			continue
+		}
+		matching++
+	}
+	items := []Task{}
+	for _, task := range all {
+		if filter.Type != "" && string(task.Type) != filter.Type {
+			continue
+		}
+		if filter.Status != "" && task.Status != filter.Status {
+			continue
+		}
+		if filter.EntityType != "" && string(task.EntityType) != filter.EntityType {
+			continue
+		}
+		if filter.EntityID != "" && task.EntityID != filter.EntityID {
+			continue
+		}
+		if cursor != "" && !cursorKeyLess(task.CreatedAt, task.ID, anchorTS, anchorID) {
+			continue
+		}
+		items = append(items, task)
+	}
+	total := matching
+	if len(items) > limit {
+		items = items[:limit]
+	}
+
+	next := ""
+	if len(items) == limit {
+		last := items[len(items)-1]
+		next = EncodeCursor(last.CreatedAt, last.ID)
+	}
+
+	return items, next, total, nil
 }
 
 // containsAny reports whether any candidate contains the lowercased needle.

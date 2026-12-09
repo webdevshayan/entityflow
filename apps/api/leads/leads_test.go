@@ -23,11 +23,31 @@ func mounted(t *testing.T) (http.Handler, *leads.InMemoryStore) {
 
 	store := leads.NewInMemoryStore()
 
-	return auth.RequireAuth(testSecret)(leads.NewLeadsHandler(store)), store
+	return auth.RequireAuth(testUsers, testSecret)(leads.NewLeadsHandler(store)), store
+}
+
+// testUsers backs RequireAuth in this package's tests: the middleware
+// re-loads the identity per request, so every synthetic subject signs its
+// token only after a matching user row exists.
+var testUsers = auth.NewInMemoryUserStore()
+
+// ensureTestUser seeds the user a test token names (lazy, idempotent).
+func ensureTestUser(t *testing.T, subject string) {
+	t.Helper()
+
+	if _, ok := testUsers.UserByID(subject); ok {
+		return
+	}
+	if err := testUsers.AddUser(auth.User{
+		ID: subject, Email: subject + "@test.local", PasswordHash: "not-a-real-hash", Role: auth.RoleMember,
+	}); err != nil {
+		t.Fatalf("seed test user %s: %v", subject, err)
+	}
 }
 
 func signToken(t *testing.T, subject string) string {
 	t.Helper()
+	ensureTestUser(t, subject)
 
 	claims := jwt.RegisteredClaims{
 		Subject:   subject,

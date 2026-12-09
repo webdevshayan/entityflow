@@ -16,8 +16,8 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/webdevshayan/entityflow/apps/api/agents"
-	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/audit"
+	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/crm"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
 	"github.com/webdevshayan/entityflow/apps/api/teams"
@@ -39,7 +39,7 @@ func newRBACHarness(t *testing.T) *rbacHarness {
 	t.Helper()
 
 	users := auth.NewInMemoryUserStore()
-	teamsStore := teams.NewInMemoryTeamStore()
+	teamsStore := teams.NewInMemoryStore()
 	auditStore := audit.NewInMemoryStore()
 
 	h := &rbacHarness{
@@ -98,6 +98,9 @@ func (h *rbacHarness) do(method, target, body, token string) *httptest.ResponseR
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	// The BYOK LLM proxy routes (chat, resolve) require the user's key per
+	// request; every other route ignores the header entirely.
+	req.Header.Set("X-LLM-API-Key", "sk-b1-contract-test-key")
 	rec := httptest.NewRecorder()
 	h.handler.ServeHTTP(rec, req)
 
@@ -109,7 +112,7 @@ func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 
 	var out T
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-		t.Fatalf("decode %s: %v — body: %s", rec.Code, err, rec.Body.String())
+		t.Fatalf("decode status %d: %v — body: %s", rec.Code, err, rec.Body.String())
 	}
 
 	return out
@@ -233,11 +236,11 @@ func TestTeamCreateListsMembersAndRoleWalls(t *testing.T) {
 	}
 	list := decode[struct {
 		Data []struct {
-			ID   string `json:"id"`
-			Role string `json:"role"`
+			TeamID string `json:"team_id"`
+			Role   string `json:"role"`
 		} `json:"data"`
 	}](t, rec)
-	if len(list.Data) != 1 || list.Data[0].ID != team.ID || list.Data[0].Role != auth.RoleOwner {
+	if len(list.Data) != 1 || list.Data[0].TeamID != team.ID || list.Data[0].Role != auth.RoleOwner {
 		t.Fatalf("owner team list = %+v", list.Data)
 	}
 
@@ -322,9 +325,14 @@ func TestTeamCreateListsMembersAndRoleWalls(t *testing.T) {
 		t.Fatalf("viewer reads members: status = %d", rec.Code)
 	}
 
-	// Member removal by admin works; stranger still 404 on the team.
+	// Member removal by admin works — the stranger was invited as a viewer
+	// above, so removing them is an allowed admin action (204).
+	if rec := h.do(http.MethodDelete, "/api/teams/"+team.ID+"/members/"+strangerUser.ID, "", ownerToken); rec.Code != http.StatusNoContent {
+		t.Fatalf("remove member: status = %d, want 204", rec.Code)
+	}
+	// Removing them again is the same miss as any unknown membership.
 	if rec := h.do(http.MethodDelete, "/api/teams/"+team.ID+"/members/"+strangerUser.ID, "", ownerToken); rec.Code != http.StatusNotFound {
-		t.Fatalf("remove non-member: status = %d, want 404", rec.Code)
+		t.Fatalf("remove already-removed member: status = %d, want 404", rec.Code)
 	}
 
 	// Invalid role names are rejected at the edge.
@@ -361,10 +369,10 @@ func TestAuditRowsForCRMMutations(t *testing.T) {
 
 	rows := h.auditRows(t, token)
 	want := map[string]bool{
-		"crm.deal.created": false,
-		"crm.deal.updated": false,
+		"crm.deal.created":     false,
+		"crm.deal.updated":     false,
 		"crm.deal.stage_moved": false,
-		"crm.deal.deleted": false,
+		"crm.deal.deleted":     false,
 	}
 	for _, row := range rows {
 		if _, ok := want[row.Action]; ok {
@@ -509,6 +517,15 @@ func TestChatRateLimitedPerTenant(t *testing.T) {
 }
 
 func TestResolveRateLimitedPerTenant(t *testing.T) {
+	// Stub OpenAI-compatible provider, exactly like the contract harness:
+	// the resolve route fans out to LLM_BASE_URL with the BYOK header.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = srvWrite(w, `{"choices":[{"message":{"content":"{\"duplicate\":false,\"confidence\":0.9}"}}]}`)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("LLM_BASE_URL", srv.URL)
+	t.Setenv("LLM_MODEL", "test-model")
 	t.Setenv("RESOLVE_RATE_LIMIT", "1")
 	t.Setenv("RESOLVE_RATE_LIMIT_WINDOW", "1m")
 
@@ -516,15 +533,38 @@ func TestResolveRateLimitedPerTenant(t *testing.T) {
 	_, tokenA := h.signup("r1@example.com")
 	_, tokenB := h.signup("r2@example.com")
 
-	if rec := h.do(http.MethodPost, "/api/resolve", `{"name":"Acme"}`, tokenA); rec.Code != http.StatusOK {
+	leadID := func(token, name string) string {
+		rec := h.do(http.MethodPost, "/api/leads", `{"name":"`+name+`","email":"x@example.com"}`, token)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("seed lead %s: status = %d, body = %s", name, rec.Code, rec.Body.String())
+		}
+
+		return decode[struct {
+			ID string `json:"id"`
+		}](t, rec).ID
+	}
+	a1, a2 := leadID(tokenA, "Acme Corp"), leadID(tokenA, "Acme Corp.")
+	b1, b2 := leadID(tokenB, "Beta LLC"), leadID(tokenB, "Beta LLC.")
+
+	resolveBody := func(ids ...string) string {
+		return `{"lead_ids":["` + strings.Join(ids, `","`) + `"]}`
+	}
+
+	if rec := h.do(http.MethodPost, "/api/resolve", resolveBody(a1, a2), tokenA); rec.Code != http.StatusOK {
 		t.Fatalf("first resolve: status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if rec := h.do(http.MethodPost, "/api/resolve", `{"name":"Acme 2"}`, tokenA); rec.Code != http.StatusTooManyRequests {
+	if rec := h.do(http.MethodPost, "/api/resolve", resolveBody(a1, a2), tokenA); rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("second resolve same tenant: status = %d, want 429", rec.Code)
 	}
-	if rec := h.do(http.MethodPost, "/api/resolve", `{"name":"Acme"}`, tokenB); rec.Code != http.StatusOK {
+	if rec := h.do(http.MethodPost, "/api/resolve", resolveBody(b1, b2), tokenB); rec.Code != http.StatusOK {
 		t.Fatalf("other tenant resolve: status = %d, want 200", rec.Code)
 	}
+}
+
+// srvWrite is a tiny indirection so the stub server above can write a
+// constant body without importing fmt in this file.
+func srvWrite(w http.ResponseWriter, body string) (int, error) {
+	return w.Write([]byte(body))
 }
 
 // --- Issue #64: cursor (keyset) pagination ---------------------------------

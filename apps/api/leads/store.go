@@ -5,9 +5,11 @@ package leads
 
 import (
 	"errors"
+	"sort"
 	"sync"
 	"time"
 
+	"github.com/webdevshayan/entityflow/apps/api/internal/cursor"
 	"github.com/webdevshayan/entityflow/apps/api/internal/ids"
 )
 
@@ -32,6 +34,24 @@ var ErrNotFound = errors.New("lead not found")
 // ErrTenantFull is returned when a tenant hits maxLeadsPerTenant. The handler
 // maps it to a 409 so the client can stop or clean up (security flaw #24).
 var ErrTenantFull = errors.New("tenant lead limit reached")
+
+// ErrInvalidCursor is returned by ListCursor for a malformed cursor token —
+// the handler answers 422 instead of silently restarting the walk.
+var ErrInvalidCursor = errors.New("invalid cursor")
+
+// Cursor aliases over the shared keyset helper (internal/cursor) so both
+// store implementations speak one vocabulary; see docs/api-pagination.md.
+func EncodeCursor(createdAt time.Time, id string) string {
+	return cursor.Encode(createdAt, id)
+}
+
+func DecodeCursor(token string) (time.Time, string, error) {
+	return cursor.Decode(token)
+}
+
+func cursorKeyLess(ts time.Time, id string, anchorTS time.Time, anchorID string) bool {
+	return cursor.KeyLess(ts, id, anchorTS, anchorID)
+}
 
 // maxLeadsPerTenant bounds the in-memory footprint of any single tenant so
 // one account cannot exhaust the shared process (security flaw #24).
@@ -60,6 +80,12 @@ type LeadPatch struct {
 type Store interface {
 	Create(lead Lead) (Lead, error)
 	List(tenantID string, page, limit int) (items []Lead, total int, err error)
+
+	// ListCursor is the keyset (created_at DESC, id DESC) variant the
+	// search lead-scan walks: unlike the offset page it stays correct when
+	// rows are inserted mid-walk (issue #64). Returns the page, the opaque
+	// next cursor ("" when done) and the tenant's total.
+	ListCursor(tenantID, cursor string, limit int) (items []Lead, next string, total int, err error)
 	Get(tenantID, id string) (Lead, error)
 	Update(tenantID, id string, patch LeadPatch) (Lead, error)
 	Delete(tenantID, id string) error
@@ -101,6 +127,77 @@ func (s *InMemoryStore) Create(lead Lead) (Lead, error) {
 // List returns one page of the tenant's leads, newest first, plus the total
 // count across all pages. Only the requested page is materialized — walking
 // the whole collection per request would be O(total) memory (#24).
+// cursorMaxLimit bounds one keyset page.
+const cursorMaxLimit = 100
+
+// clampCursorLimit bounds a client-supplied page size to [1, cursorMaxLimit].
+func clampCursorLimit(limit int) int {
+	if limit < 1 {
+		return 1
+	}
+	if limit > cursorMaxLimit {
+		return cursorMaxLimit
+	}
+
+	return limit
+}
+
+// sortedNewestFirst returns the tenant's leads in (created_at DESC, id DESC)
+// total order - the keyset walk's ordering.
+func (s *InMemoryStore) sortedNewestFirst(tenantID string) []Lead {
+	out := make([]Lead, len(s.byTenant[tenantID]))
+	copy(out, s.byTenant[tenantID])
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].ID > out[j].ID
+		}
+
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
+
+	return out
+}
+
+// ListCursor serves one keyset page of the tenant's leads, newest first.
+// cursor "" starts the walk; a malformed cursor is ErrInvalidCursor.
+func (s *InMemoryStore) ListCursor(tenantID, cursor string, limit int) ([]Lead, string, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	limit = clampCursorLimit(limit)
+
+	var anchorTS time.Time
+	var anchorID string
+	if cursor != "" {
+		ts, id, err := DecodeCursor(cursor)
+		if err != nil {
+			return nil, "", 0, ErrInvalidCursor
+		}
+		anchorTS, anchorID = ts, id
+	}
+
+	all := s.sortedNewestFirst(tenantID)
+	total := len(all) // the walk's full row count, stable on every page
+	items := []Lead{}
+	for _, lead := range all {
+		if cursor != "" && !cursorKeyLess(lead.CreatedAt, lead.ID, anchorTS, anchorID) {
+			continue
+		}
+		items = append(items, lead)
+	}
+	if len(items) > limit {
+		items = items[:limit]
+	}
+
+	next := ""
+	if len(items) == limit {
+		last := items[len(items)-1]
+		next = EncodeCursor(last.CreatedAt, last.ID)
+	}
+
+	return items, next, total, nil
+}
+
 func (s *InMemoryStore) List(tenantID string, page, limit int) ([]Lead, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

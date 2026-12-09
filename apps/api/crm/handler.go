@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/webdevshayan/entityflow/apps/api/audit"
+
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/internal/httputil"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
@@ -146,16 +148,53 @@ func nonEmpty(s string) bool {
 	return strings.TrimSpace(s) != ""
 }
 
+// Auditor receives one row per successful mutation (issue #64). Handlers
+// receive it as an interface; a nil Auditor (or a nil *audit.Recorder)
+// silently skips recording so token-less local runs and focused package
+// tests keep working unchanged.
+type Auditor interface {
+	Record(entry audit.Entry)
+}
+
+// recordMutation marshals the snapshots and writes one audit row: who (the
+// verified tenant/actor id), what (action + entity), when (the store
+// stamps it) and the before/after payloads. Ledger failures never break
+// the mutation path — the ledger is advisory, not transactional.
+func recordMutation(auditor Auditor, r *http.Request, action, entityType, entityID string, before, after any) {
+	if auditor == nil {
+		return
+	}
+
+	subject := auth.Subject(r.Context())
+	entry := audit.Entry{
+		TenantID: subject, ActorID: subject,
+		Action: action, EntityType: entityType, EntityID: entityID,
+	}
+	if before != nil {
+		if b, err := json.Marshal(before); err == nil {
+			entry.Before = b
+		}
+	}
+	if after != nil {
+		if a, err := json.Marshal(after); err == nil {
+			entry.After = a
+		}
+	}
+
+	auditor.Record(entry)
+}
+
 // --- Companies ---
 
 // companiesHandler carries the companies endpoints' shared dependency.
 type companiesHandler struct {
-	store Store
+	store   Store
+	auditor Auditor
 }
 
 // NewCompaniesHandler mounts the tenant-scoped companies CRUD routes.
-func NewCompaniesHandler(store Store) http.Handler {
-	h := &companiesHandler{store: store}
+func NewCompaniesHandler(store Store, auditor Auditor) http.Handler {
+	h := &companiesHandler{store: store, auditor: auditor}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/companies", h.handleCreate)
@@ -205,6 +244,8 @@ func (h *companiesHandler) handleCreate(w http.ResponseWriter, r *http.Request) 
 
 		return
 	}
+
+	recordMutation(h.auditor, r, "crm.company.created", "company", created.ID, nil, created)
 
 	httputil.WriteJSON(w, http.StatusCreated, created)
 }
@@ -257,6 +298,8 @@ func (h *companiesHandler) handleUpdate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	before, beforeErr := h.store.GetCompany(auth.Subject(r.Context()), r.PathValue("id"))
+
 	updated, err := h.store.UpdateCompany(auth.Subject(r.Context()), r.PathValue("id"), patch)
 	if err != nil {
 		writeStoreErrorOrNotFound(w, err)
@@ -264,14 +307,24 @@ func (h *companiesHandler) handleUpdate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	if beforeErr == nil {
+		recordMutation(h.auditor, r, "crm.company.updated", "company", updated.ID, before, updated)
+	}
+
 	httputil.WriteJSON(w, http.StatusOK, updated)
 }
 
 func (h *companiesHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
+	before, beforeErr := h.store.GetCompany(auth.Subject(r.Context()), r.PathValue("id"))
+
 	if err := h.store.DeleteCompany(auth.Subject(r.Context()), r.PathValue("id")); err != nil {
 		writeStoreErrorOrNotFound(w, err)
 
 		return
+	}
+
+	if beforeErr == nil {
+		recordMutation(h.auditor, r, "crm.company.deleted", "company", before.ID, before, nil)
 	}
 
 	w.WriteHeader(http.StatusNoContent)
@@ -281,14 +334,15 @@ func (h *companiesHandler) handleDelete(w http.ResponseWriter, r *http.Request) 
 
 // contactsHandler carries the contacts endpoints' shared dependency.
 type contactsHandler struct {
-	store Store
+	store   Store
+	auditor Auditor
 }
 
 // NewContactsHandler mounts the tenant-scoped contacts CRUD routes. The
 // list route honors ?company_id= so a company detail page can render its
 // people.
-func NewContactsHandler(store Store) http.Handler {
-	h := &contactsHandler{store: store}
+func NewContactsHandler(store Store, auditor Auditor) http.Handler {
+	h := &contactsHandler{store: store, auditor: auditor}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/contacts", h.handleCreate)
@@ -341,6 +395,8 @@ func (h *contactsHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
+
+	recordMutation(h.auditor, r, "crm.contact.created", "contact", created.ID, nil, created)
 
 	httputil.WriteJSON(w, http.StatusCreated, created)
 }
@@ -400,6 +456,8 @@ func (h *contactsHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	before, beforeErr := h.store.GetContact(auth.Subject(r.Context()), r.PathValue("id"))
+
 	updated, err := h.store.UpdateContact(auth.Subject(r.Context()), r.PathValue("id"), patch)
 	if err != nil {
 		writeStoreErrorOrNotFound(w, err)
@@ -407,14 +465,24 @@ func (h *contactsHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if beforeErr == nil {
+		recordMutation(h.auditor, r, "crm.contact.updated", "contact", updated.ID, before, updated)
+	}
+
 	httputil.WriteJSON(w, http.StatusOK, updated)
 }
 
 func (h *contactsHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
+	before, beforeErr := h.store.GetContact(auth.Subject(r.Context()), r.PathValue("id"))
+
 	if err := h.store.DeleteContact(auth.Subject(r.Context()), r.PathValue("id")); err != nil {
 		writeStoreErrorOrNotFound(w, err)
 
 		return
+	}
+
+	if beforeErr == nil {
+		recordMutation(h.auditor, r, "crm.contact.deleted", "contact", before.ID, before, nil)
 	}
 
 	w.WriteHeader(http.StatusNoContent)
@@ -424,13 +492,14 @@ func (h *contactsHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
 
 // dealsHandler carries the deals endpoints' shared dependency.
 type dealsHandler struct {
-	store Store
+	store   Store
+	auditor Auditor
 }
 
 // NewDealsHandler mounts the tenant-scoped deals CRUD routes plus the
 // stage-move API (PATCH /api/deals/{id}/stage) the kanban board calls.
-func NewDealsHandler(store Store) http.Handler {
-	h := &dealsHandler{store: store}
+func NewDealsHandler(store Store, auditor Auditor) http.Handler {
+	h := &dealsHandler{store: store, auditor: auditor}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/deals", h.handleCreate)
@@ -499,6 +568,8 @@ func (h *dealsHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	recordMutation(h.auditor, r, "crm.deal.created", "deal", created.ID, nil, created)
+
 	httputil.WriteJSON(w, http.StatusCreated, created)
 }
 
@@ -507,6 +578,39 @@ func (h *dealsHandler) handleList(w http.ResponseWriter, r *http.Request) {
 	stage := r.URL.Query().Get("stage")
 	if stage != "" && !ValidStage(stage) {
 		writeValidation(w)
+
+		return
+	}
+
+	// Cursor (keyset) mode, issue #64: any presence of ?cursor= - including
+	// the empty value, which starts the walk - opts the request into the
+	// insert-safe listing and retires the offset contract on this path.
+	if _, cursorMode := r.URL.Query()["cursor"]; cursorMode {
+		cursor := r.URL.Query().Get("cursor")
+		if cursor != "" {
+			if _, _, err := DecodeCursor(cursor); err != nil {
+				writeValidation(w)
+
+				return
+			}
+		}
+
+		items, next, total, err := h.store.ListDealsCursor(auth.Subject(r.Context()), stage, cursor, limit)
+		if err != nil {
+			if errors.Is(err, ErrInvalidCursor) || errors.Is(err, ErrInvalidStage) {
+				writeValidation(w)
+
+				return
+			}
+			writeStoreError(w)
+
+			return
+		}
+
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{
+			"data": items,
+			"meta": map[string]any{"limit": limit, "total": total, "next_cursor": next},
+		})
 
 		return
 	}
@@ -566,11 +670,17 @@ func (h *dealsHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	before, beforeErr := h.store.GetDeal(auth.Subject(r.Context()), r.PathValue("id"))
+
 	updated, err := h.store.UpdateDeal(auth.Subject(r.Context()), r.PathValue("id"), patch)
 	if err != nil {
 		writeDealStoreError(w, err)
 
 		return
+	}
+
+	if beforeErr == nil {
+		recordMutation(h.auditor, r, "crm.deal.updated", "deal", updated.ID, before, updated)
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, updated)
@@ -595,6 +705,8 @@ func (h *dealsHandler) handleMoveStage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	before, beforeErr := h.store.GetDeal(auth.Subject(r.Context()), r.PathValue("id"))
+
 	updated, err := h.store.MoveDealStage(auth.Subject(r.Context()), r.PathValue("id"), DealStage(body.Stage))
 	if err != nil {
 		writeDealStoreError(w, err)
@@ -602,14 +714,24 @@ func (h *dealsHandler) handleMoveStage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if beforeErr == nil {
+		recordMutation(h.auditor, r, "crm.deal.stage_moved", "deal", updated.ID, before, updated)
+	}
+
 	httputil.WriteJSON(w, http.StatusOK, updated)
 }
 
 func (h *dealsHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
+	before, beforeErr := h.store.GetDeal(auth.Subject(r.Context()), r.PathValue("id"))
+
 	if err := h.store.DeleteDeal(auth.Subject(r.Context()), r.PathValue("id")); err != nil {
 		writeStoreErrorOrNotFound(w, err)
 
 		return
+	}
+
+	if beforeErr == nil {
+		recordMutation(h.auditor, r, "crm.deal.deleted", "deal", before.ID, before, nil)
 	}
 
 	w.WriteHeader(http.StatusNoContent)
@@ -633,14 +755,15 @@ func writeDealStoreError(w http.ResponseWriter, err error) {
 
 // tasksHandler carries the tasks endpoints' shared dependency.
 type tasksHandler struct {
-	store Store
+	store   Store
+	auditor Auditor
 }
 
 // NewTasksHandler mounts the tenant-scoped tasks CRUD routes. The list
 // route honors ?type=&status=&entity_type=&entity_id= — the entity pair is
 // the per-entity activity feed.
-func NewTasksHandler(store Store) http.Handler {
-	h := &tasksHandler{store: store}
+func NewTasksHandler(store Store, auditor Auditor) http.Handler {
+	h := &tasksHandler{store: store, auditor: auditor}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/tasks", h.handleCreate)
@@ -710,6 +833,8 @@ func (h *tasksHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	recordMutation(h.auditor, r, "crm.task.created", "task", created.ID, nil, created)
+
 	httputil.WriteJSON(w, http.StatusCreated, created)
 }
 
@@ -727,6 +852,39 @@ func (h *tasksHandler) handleList(w http.ResponseWriter, r *http.Request) {
 		filter.EntityType != "" && !ValidEntityType(filter.EntityType) ||
 		len(filter.EntityID) > maxRefIDLen {
 		writeValidation(w)
+
+		return
+	}
+
+	// Cursor (keyset) mode, issue #64: the activity feed walks this listing,
+	// so ?cursor= opts into the insert-safe keyset walk (the empty cursor
+	// value starts it).
+	if _, cursorMode := r.URL.Query()["cursor"]; cursorMode {
+		cursor := r.URL.Query().Get("cursor")
+		if cursor != "" {
+			if _, _, err := DecodeCursor(cursor); err != nil {
+				writeValidation(w)
+
+				return
+			}
+		}
+
+		items, next, total, err := h.store.ListTasksCursor(auth.Subject(r.Context()), filter, cursor, limit)
+		if err != nil {
+			if errors.Is(err, ErrInvalidCursor) {
+				writeValidation(w)
+
+				return
+			}
+			writeStoreError(w)
+
+			return
+		}
+
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{
+			"data": items,
+			"meta": map[string]any{"limit": limit, "total": total, "next_cursor": next},
+		})
 
 		return
 	}
@@ -799,6 +957,8 @@ func (h *tasksHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	before, beforeErr := h.store.GetTask(auth.Subject(r.Context()), r.PathValue("id"))
+
 	updated, err := h.store.UpdateTask(auth.Subject(r.Context()), r.PathValue("id"), patch)
 	if err != nil {
 		writeTaskStoreError(w, err)
@@ -806,14 +966,24 @@ func (h *tasksHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if beforeErr == nil {
+		recordMutation(h.auditor, r, "crm.task.updated", "task", updated.ID, before, updated)
+	}
+
 	httputil.WriteJSON(w, http.StatusOK, updated)
 }
 
 func (h *tasksHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
+	before, beforeErr := h.store.GetTask(auth.Subject(r.Context()), r.PathValue("id"))
+
 	if err := h.store.DeleteTask(auth.Subject(r.Context()), r.PathValue("id")); err != nil {
 		writeStoreErrorOrNotFound(w, err)
 
 		return
+	}
+
+	if beforeErr == nil {
+		recordMutation(h.auditor, r, "crm.task.deleted", "task", before.ID, before, nil)
 	}
 
 	w.WriteHeader(http.StatusNoContent)
