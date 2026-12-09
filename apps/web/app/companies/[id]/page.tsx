@@ -11,11 +11,7 @@ import { CompanyDetail } from '@/components/CompanyDetail';
  * activity feed, inside the app shell. `params.id` comes from the path —
  * the detail component owns the data fetching and the 404 state.
  */
-export default function CompanyDetailPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
+export default function CompanyDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   return (
     <AppShell>
