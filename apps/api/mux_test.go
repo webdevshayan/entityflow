@@ -12,10 +12,12 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/webdevshayan/entityflow/apps/api/audit"
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/crm"
 	"github.com/webdevshayan/entityflow/apps/api/internal/llm"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
+	"github.com/webdevshayan/entityflow/apps/api/teams"
 )
 
 const wiringSecret = "wiring-test-secret"
@@ -57,7 +59,7 @@ func TestAuthMiddlewareRoutes(t *testing.T) {
 		t.Fatalf("seed user: %v", err)
 	}
 
-	handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), stubProvider{}, wiringSecret)
+	handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), teams.NewInMemoryStore(), audit.NewInMemoryStore(), stubProvider{}, wiringSecret)
 
 	tests := []struct {
 		name   string
@@ -186,7 +188,7 @@ func TestExpensiveRoutesRateLimited(t *testing.T) {
 		t.Fatalf("seed user: %v", err)
 	}
 
-	handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), stubProvider{}, wiringSecret)
+	handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), teams.NewInMemoryStore(), audit.NewInMemoryStore(), stubProvider{}, wiringSecret)
 	token := "Bearer " + signHS256(t, wiringSecret, user.ID)
 
 	for _, path := range []string{"/api/resolve", "/api/leads/upload"} {
@@ -224,7 +226,7 @@ func TestExpensiveRoutesRateLimited(t *testing.T) {
 func TestCRMAndAgentRoutesWired(t *testing.T) {
 	store := auth.NewInMemoryUserStore()
 	user := seedUserForWiring(t, store)
-	handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), stubProvider{}, wiringSecret)
+	handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), teams.NewInMemoryStore(), audit.NewInMemoryStore(), stubProvider{}, wiringSecret)
 	token := "Bearer " + signHS256(t, wiringSecret, user.ID)
 
 	do := func(method, target, body string) *httptest.ResponseRecorder {
@@ -329,4 +331,56 @@ func seedUserForWiring(t *testing.T, store auth.UserStore) auth.User {
 	}
 
 	return user
+}
+
+// TestResolveSuggestionTransitionsRateLimited: merge and dismiss persist the
+// review outcomes, so they sit behind the same per-tenant budget as the
+// exact /api/resolve route (review round 2, minor #1). A fresh mux per
+// subtest isolates the fixed-window budget.
+func TestResolveSuggestionTransitionsRateLimited(t *testing.T) {
+	t.Setenv("RESOLVE_RATE_LIMIT", "1")
+	t.Setenv("RESOLVE_RATE_LIMIT_WINDOW", "1m")
+
+	for _, path := range []string{
+		"/api/resolve/suggestions/sug-1/merge",
+		"/api/resolve/suggestions/sug-1/dismiss",
+	} {
+		t.Run(path, func(t *testing.T) {
+			store := auth.NewInMemoryUserStore()
+			hash, err := bcrypt.GenerateFromPassword([]byte("correct horse battery"), 10)
+			if err != nil {
+				t.Fatalf("hash password: %v", err)
+			}
+			user, err := store.CreateUser("ada@example.com", string(hash))
+			if err != nil {
+				t.Fatalf("seed user: %v", err)
+			}
+
+			handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), teams.NewInMemoryStore(), audit.NewInMemoryStore(), stubProvider{}, wiringSecret)
+			token := "Bearer " + signHS256(t, wiringSecret, user.ID)
+
+			doPost := func() *httptest.ResponseRecorder {
+				req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("{}"))
+				req.Header.Set("Authorization", token)
+				req.Header.Set("Content-Type", "application/json")
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+
+				return rec
+			}
+
+			first := doPost()
+			if first.Code == http.StatusTooManyRequests {
+				t.Fatalf("first request to %s must be within budget, got 429", path)
+			}
+
+			second := doPost()
+			if second.Code != http.StatusTooManyRequests {
+				t.Fatalf("second request to %s must be 429 once the budget is exhausted, got %d", path, second.Code)
+			}
+			if second.Header().Get("Retry-After") == "" {
+				t.Fatal("the 429 response must carry a Retry-After hint")
+			}
+		})
+	}
 }

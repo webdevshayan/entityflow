@@ -9,38 +9,108 @@ import (
 	"github.com/webdevshayan/entityflow/apps/api/internal/httputil"
 )
 
-// ctxKey is the unexported context key holding the verified JWT subject.
+// ctxKey is the unexported context key holding the verified identity.
 type ctxKey struct{}
 
-// Subject returns the JWT subject (the user id, used as the tenant id) that
-// RequireAuth verified and stored in the request context.
-func Subject(ctx context.Context) string {
-	subject, _ := ctx.Value(ctxKey{}).(string)
+// Identity is the request's verified actor: the JWT subject re-loaded from
+// the user store on every request. Loading per request means a deleted user
+// loses access the moment the row is gone (the token alone cannot carry
+// them), and role changes apply to live tokens instead of living for the
+// token's remaining TTL.
+type Identity struct {
+	UserID string
+	Email  string
+	Role   string
+}
 
-	return subject
+// Subject returns the verified user id (the tenant id) that RequireAuth
+// stored in the request context. It is the compatibility accessor every
+// existing handler reads.
+func Subject(ctx context.Context) string {
+	if id := IdentityFrom(ctx); id != nil {
+		return id.UserID
+	}
+
+	return ""
+}
+
+// IdentityFrom returns the verified identity, or nil when the request never
+// passed RequireAuth.
+func IdentityFrom(ctx context.Context) *Identity {
+	id, _ := ctx.Value(ctxKey{}).(*Identity)
+
+	return id
+}
+
+// mutating reports whether the method changes server state — global viewers
+// are read-only (issue scope: "auth features like roles, permissions").
+func mutating(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	default:
+		return true
+	}
 }
 
 // RequireAuth wraps a handler so it only serves requests carrying a valid,
-// unexpired Bearer JWT signed with secret (HS256). The verified subject is
-// stored in the context for downstream handlers via auth.Subject.
-func RequireAuth(secret string) func(http.Handler) http.Handler {
+// unexpired Bearer JWT signed with secret (HS256) whose subject resolves to
+// a live user. Global viewers may only issue read methods — every mutation
+// answers 403 forbidden. The verified identity is stored in the context for
+// downstream handlers via auth.IdentityFrom / auth.Subject.
+func RequireAuth(store UserStore, secret string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			token, ok := bearerToken(r)
 			if !ok {
 				unauthorized(w)
+
 				return
 			}
 			subject, ok := verifiedSubject(token, secret)
 			if !ok {
 				unauthorized(w)
+
+				return
+			}
+			user, ok := store.UserByID(subject)
+			if !ok {
+				// Valid signature, dead identity: deleted users (and never-
+				// existed subjects) stop here — claims cannot resurrect them.
+				unauthorized(w)
+
+				return
+			}
+			if user.Role == RoleViewer && mutating(r.Method) {
+				forbidden(w)
+
 				return
 			}
 
-			ctx := context.WithValue(r.Context(), ctxKey{}, subject)
+			identity := &Identity{UserID: user.ID, Email: user.Email, Role: user.Role}
+			ctx := context.WithValue(r.Context(), ctxKey{}, identity)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// MeHandler answers GET /api/auth/me with the verified identity: the
+// session's user id, email, and current global role.
+func MeHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := IdentityFrom(r.Context())
+		if id == nil {
+			unauthorized(w)
+
+			return
+		}
+
+		httputil.WriteJSON(w, http.StatusOK, map[string]string{
+			"id":    id.UserID,
+			"email": id.Email,
+			"role":  id.Role,
+		})
+	})
 }
 
 // bearerToken extracts "<token>" from an "Authorization: Bearer <token>" header.
@@ -80,4 +150,8 @@ func verifiedSubject(token, secret string) (string, bool) {
 
 func unauthorized(w http.ResponseWriter) {
 	httputil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_token"})
+}
+
+func forbidden(w http.ResponseWriter) {
+	httputil.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 }

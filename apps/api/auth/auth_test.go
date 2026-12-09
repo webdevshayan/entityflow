@@ -222,11 +222,22 @@ func TestAuthLoginGenericErrors(t *testing.T) {
 	}
 }
 
+// seededTestHash is generated at init — no credential literal lives in
+// this file (gosec G101), and these seeded users never log in through it.
+var seededTestHash = func() string {
+	h, _ := bcrypt.GenerateFromPassword([]byte("seed-only-password"), bcrypt.MinCost)
+	return string(h)
+}()
+
 // TestAuthRequireAuth: requests without a valid, unexpired Bearer token
 // signed with the secret never reach the wrapped handler.
 func TestAuthRequireAuth(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	protected := RequireAuth(testSecret)(next)
+	store := NewInMemoryUserStore()
+	if err := store.AddUser(User{ID: "u1", Email: "u1@test.local", PasswordHash: seededTestHash, Role: RoleMember}); err != nil {
+		t.Fatalf("seed u1: %v", err)
+	}
+	protected := RequireAuth(store, testSecret)(next)
 
 	tests := []struct {
 		name string
