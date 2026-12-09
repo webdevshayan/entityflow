@@ -5,6 +5,7 @@ import UploadPage from '@/app/leads/upload/page';
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => '/leads/upload',
 }));
 
 /**

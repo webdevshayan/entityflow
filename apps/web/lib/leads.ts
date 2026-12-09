@@ -25,6 +25,9 @@ export interface Lead {
   email: string;
   /** The API does not ship a status field yet; the column renders a dash when absent. */
   status?: string;
+  /** Present on the detail payload (GET /api/leads/{id}); optional on list rows. */
+  notes?: string;
+  created_at?: string;
 }
 
 /** Raw wire envelope returned by GET /api/leads. */
@@ -73,6 +76,20 @@ export async function fetchLeads(page: number, pageSize = 10): Promise<LeadsEnve
   }
 
   return toEnvelope((await res.json()) as LeadsApiEnvelope, pageSize);
+}
+
+/** Fetches one lead by id (GET /api/leads/{id}); unknown or foreign ids 404. */
+export async function fetchLead(id: string): Promise<Lead> {
+  const res = await fetch(`/api/leads/${encodeURIComponent(id)}`, {
+    method: 'GET',
+    headers: tenantAuthHeaders(),
+  });
+
+  if (!res.ok) {
+    throw new LeadsApiError(res.status, `Leads API failed with status ${res.status}`);
+  }
+
+  return (await res.json()) as Lead;
 }
 
 /**

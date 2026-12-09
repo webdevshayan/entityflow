@@ -55,7 +55,7 @@
 
 The Go handlers live in `apps/api` and are exposed to Vercel's function builder; issue #1 owns making this concrete and green. Static assets and Next.js routes never collide with `/api`.
 
-## 5. Data model (initial)
+## 5. Data model
 
 ```sql
 users(id, email UNIQUE, password_hash, created_at)
@@ -66,9 +66,33 @@ entity_suggestions(id, tenant_id, canonical_name, member_lead_ids JSONB,
                    confidence NUMERIC, provider, status,  -- pending|merged|dismissed
                    created_at)
 merged_entities(id, tenant_id, name, source_lead_ids JSONB, merged_at)
+
+-- CRM core (issue: complete CRM). Companies and contacts can carry a
+-- provenance link (lead_id) back to the original lead row they were
+-- promoted from; deals link to companies/contacts; tasks link to any
+-- entity through (entity_type, entity_id), which powers the per-entity
+-- activity feed.
+companies(id, tenant_id, name, domain, industry, notes, lead_id,
+          created_at, updated_at)
+contacts(id, tenant_id, name, email, phone, title,
+         company_id → companies.id, lead_id, created_at, updated_at)
+deals(id, tenant_id, name, company_id → companies.id, contact_id → contacts.id,
+      value_cents BIGINT, stage,            -- discovery|qualified|proposal|negotiation|won|lost
+      close_date DATE, stage_entered_at TIMESTAMPTZ, created_at, updated_at)
+tasks(id, tenant_id, type,               -- call|email|note
+      subject, notes, due_date, assigned_to,
+      status,                             -- open|done
+      entity_type,                        -- lead|company|contact|deal
+      entity_id, created_at, updated_at)
+
+-- Agent run log (issue: agentic features). One row per dispatcher run —
+-- the deterministic rule engines persist what they saw, decided, and how
+-- confident the rule set was, so the /agents panel can audit everything.
+agent_runs(id, tenant_id, agent,          -- lead-score|next-best-action|deal-risk|auto-task
+           input_summary TEXT, output JSONB, confidence NUMERIC, created_at)
 ```
 
-Every table is tenant-scoped: queries filter on `tenant_id = jwt.sub`, enforced in a shared repository helper, never ad hoc.
+Every table is tenant-scoped: queries filter on `tenant_id = jwt.sub`, enforced in a shared repository helper, never ad hoc. The current Go storage layer implements these collections as tenant-scoped in-memory stores (`crm.InMemoryStore`, `agents.InMemoryRunStore`) behind the same `Store` interfaces a SQL implementation would satisfy — schema and scoping rules above are the migration target.
 
 The schema lives in `apps/api/internal/db/migrations/` and is applied idempotently on every API start through the embedded migration runner (`internal/db.Migrate`), so serverless cold starts against Turso always converge to the current schema. Users and leads persist through `auth.SQLUserStore` / `leads.SQLStore`; `upload_batches`, `entity_suggestions`, and `merged_entities` are created by migration 0001 ahead of their stores' SQL conversion.
 
@@ -166,3 +190,43 @@ Transport failure, timeout, provider 5xx and unparsable replies → `ErrProvider
 - BYOK settings gains a provider select (OpenAI-compatible | Google Gemini | OpenRouter) plus optional model and custom-endpoint fields.
 - Storage migrates `ef.llm.key` → `ef.llm.settings` (`{provider, key, model?, baseUrl?}`) with a legacy-shape read fallback; the key never re-renders into the DOM after save.
 - `lib/ai.ts` `aiHeaders()` attaches `X-LLM-Provider` + `X-LLM-API-Key`, and `X-LLM-Model` / `X-LLM-Base-URL` when set.
+
+## 13. Complete CRM, agents, responsive surfaces
+
+### 13.1 CRM core (`apps/api/crm`)
+
+Companies, contacts, deals (with the stage-move API), and tasks/activities share one tenant-scoped store composed in `NewMux` alongside the leads store. Deals carry `value_cents`, `close_date`, and `stage_entered_at` (reset on every `PATCH /api/deals/{id}/stage`, which validates against the canonical stage order and refuses moves out of won/lost with `409 deal_closed`). Tasks file a `call|email|note` against any entity via `(entity_type, entity_id)` — that tuple is the per-entity activity feed (`GET /api/tasks?entity_type=…&entity_id=…`). Global search (`GET /api/search?q=`, `crm.NewSearchHandler`) spans the CRM collections plus the leads store, returning ≤5 lightweight hits per group with direct `href`s. Every route gets a contract test in `crm/crm_test.go` and `main_test.go`, following the repo's every-web-called-route-is-tested pattern.
+
+### 13.2 Deterministic agents (`apps/api/agents`)
+
+The dispatcher (`POST /api/agent/run {agent, entity_type?, entity_id?}`) routes to four rule engines over stored data — no external AI API calls, no keys, no BYOK header contact:
+
+| Agent | Scope | Rules |
+| --- | --- | --- |
+| `lead-score` | tenant scan | recency of the lead's creation + engagement signals (email/company/notes present); hot/warm/cold tiers from the score |
+| `next-best-action` | per entity (lead, company, contact, deal) | open follow-ups, quiet records (no recent activities), missing contact data; priority-ranked actions with rationales |
+| `deal-risk` | tenant scan | per-stage idle timers (see 13.3), passed close dates, high-value deals ($50k+) with no activities; low/high risk levels |
+| `auto-task` | tenant scan | the automation rules engine — creates follow-up tasks idempotently (skip when the subject already exists) |
+
+Every run persists to the `agent_runs` log (agent, input summary, output JSON, confidence in `[0,1]` derived from how much data the rules had) and is auditable via `GET /api/agent/runs` and `GET /api/agent/runs/{id}`. The clock is injectable (`WithClock`) so tests age records deterministically without sleeping.
+
+### 13.3 Automation rules engine
+
+One rule class today, documented in `agents/automation.go` and evaluated by `auto-task` on every run (and flagged by `deal-risk` as a risk reason):
+
+- **Deal idle in stage N days → auto-create a follow-up task** (due in 3 days, assigned to the `auto-task` sentinel). Stage thresholds shrink as a deal advances: discovery 21d, qualified 14d, proposal 10d, negotiation 7d; won/lost never idle.
+
+Supporting rules in the same engine: bare leads (no email, no activities) get an intro-call task (due in 2 days), and overdue open tasks get a `Chase: …` task (due in 1 day). Idempotence is per-run: a trigger that already produced its task is skipped (`skipped_existing`).
+
+### 13.4 Web surfaces
+
+- `/companies`, `/contacts`, `/deals`, `/tasks`, `/agents`, `/search` workspaces plus detail routes `/companies/{id}`, `/contacts/{id}`, `/leads/{id}` — each detail page carries the per-entity `ActivityFeed` and links back through breadcrumbs.
+- The `/agents` panel renders the agent registry as cards (the per-entity agent gets type/record pickers), a suggestion feed of the newest outputs, and the run-log table.
+- Deals support `?deal={id}` focus (from search results) with a highlighted, scrolled-to card.
+
+### 13.5 Responsive contract (mobile-first audit)
+
+- No horizontal scroll at 360px; every fixed-width surface is either hidden, transformed, or `w-full`-constrained below its breakpoint.
+- Data tables (`ef-table-cards` in `globals.css`) collapse to stacked cards under 640px: the header row hides and each `<td data-label="…">` self-labels via a CSS `::before` reading the attribute; icon/action cells opt out with `ef-cell-icon` / `ef-cell-actions`.
+- The sidebar becomes an overlay drawer under `md` (hamburger trigger, backdrop tap / Escape / navigation closes it); the global search lives in the drawer-reachable header on `md+` and every destination stays reachable at 360px.
+- Forms stack vertically (`flex-col sm:flex-row` patterns); the kanban board (`.ef-kanban`) scrolls horizontally on mobile with `scroll-snap-type: x mandatory` snapping per stage column.
