@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/webdevshayan/entityflow/apps/api/audit"
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/internal/httputil"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
@@ -22,13 +23,19 @@ const MaxBytes = 5 << 20 // 5 MB
 
 // uploadHandler carries the dependencies shared by the upload endpoints.
 type uploadHandler struct {
-	store leads.Store
+	store   leads.Store
+	auditor audit.Sink
 }
 
 // NewHandler mounts POST /api/leads/upload. It must sit behind
 // auth.RequireAuth: the handler reads the verified JWT sub as the tenant.
-func NewHandler(store leads.Store) http.Handler {
-	h := &uploadHandler{store: store}
+// The auditor receives ONE bounded ledger row per accepted import
+// (lead.imported, with the report as the after-snapshot): the import is one
+// request producing N creations, and per-lead rows would let a single CSV
+// retire the tenant's whole 1000-row in-memory ledger. Rejected imports
+// write nothing, so they append nothing.
+func NewHandler(store leads.Store, auditor audit.Sink) http.Handler {
+	h := &uploadHandler{store: store, auditor: auditor}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/leads/upload", h.handleUpload)
@@ -86,6 +93,8 @@ func (h *uploadHandler) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	audit.RecordMutation(h.auditor, r, "lead.imported", "lead_import", "",
+		nil, map[string]any{"imported": report.Imported, "skipped": len(report.Skipped)})
 	httputil.WriteJSON(w, http.StatusCreated, report)
 }
 

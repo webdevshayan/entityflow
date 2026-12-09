@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/webdevshayan/entityflow/apps/api/audit"
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/internal/httputil"
 )
@@ -27,14 +28,17 @@ const (
 
 // leadsHandler carries the dependencies shared by the leads endpoints.
 type leadsHandler struct {
-	store Store
+	store   Store
+	auditor audit.Sink
 }
 
 // NewLeadsHandler mounts the tenant-scoped leads CRUD routes. It must sit
 // behind auth.RequireAuth: the handlers read the verified JWT sub as the
-// tenant id.
-func NewLeadsHandler(store Store) http.Handler {
-	h := &leadsHandler{store: store}
+// tenant id. The auditor receives one ledger row per successful mutation
+// (issue #64 remainder): create, update, delete. Nil skips recording,
+// matching the CRM convention.
+func NewLeadsHandler(store Store, auditor audit.Sink) http.Handler {
+	h := &leadsHandler{store: store, auditor: auditor}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/leads", h.handleCreate)
@@ -81,6 +85,7 @@ func (h *leadsHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	audit.RecordMutation(h.auditor, r, "lead.created", "lead", created.ID, nil, created)
 	httputil.WriteJSON(w, http.StatusCreated, created)
 }
 
@@ -134,10 +139,19 @@ func (h *leadsHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	updated, err := h.store.Update(auth.Subject(r.Context()), r.PathValue("id"), patch)
+	tenant := auth.Subject(r.Context())
+	before, beforeErr := h.store.Get(tenant, r.PathValue("id"))
+
+	updated, err := h.store.Update(tenant, r.PathValue("id"), patch)
 	if err != nil {
 		writeStoreErrorOrNotFound(w, err)
 		return
+	}
+
+	if beforeErr != nil {
+		audit.RecordBeforeMissing(h.auditor, r, "lead.updated", "lead", updated.ID, updated)
+	} else {
+		audit.RecordMutation(h.auditor, r, "lead.updated", "lead", updated.ID, before, updated)
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, updated)
@@ -146,10 +160,19 @@ func (h *leadsHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 // handleDelete removes one of the tenant's leads and answers 204 with an
 // empty body; unknown and foreign ids both 404.
 func (h *leadsHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
-	err := h.store.Delete(auth.Subject(r.Context()), r.PathValue("id"))
+	tenant := auth.Subject(r.Context())
+	before, beforeErr := h.store.Get(tenant, r.PathValue("id"))
+
+	err := h.store.Delete(tenant, r.PathValue("id"))
 	if err != nil {
 		writeStoreErrorOrNotFound(w, err)
 		return
+	}
+
+	if beforeErr != nil {
+		audit.RecordBeforeMissing(h.auditor, r, "lead.deleted", "lead", r.PathValue("id"), nil)
+	} else {
+		audit.RecordMutation(h.auditor, r, "lead.deleted", "lead", before.ID, before, nil)
 	}
 
 	w.WriteHeader(http.StatusNoContent)
