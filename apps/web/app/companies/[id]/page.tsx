@@ -1,5 +1,6 @@
 'use client';
 
+import { use } from 'react';
 import Link from 'next/link';
 
 import { AppShell } from '@/components/AppShell';
@@ -10,7 +11,8 @@ import { CompanyDetail } from '@/components/CompanyDetail';
  * activity feed, inside the app shell. `params.id` comes from the path —
  * the detail component owns the data fetching and the 404 state.
  */
-export default function CompanyDetailPage({ params }: { params: { id: string } }) {
+export default function CompanyDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
   return (
     <AppShell>
       <main className="flex-1 p-md lg:p-lg flex flex-col gap-lg min-w-0">
@@ -31,7 +33,7 @@ export default function CompanyDetailPage({ params }: { params: { id: string } }
           </p>
         </div>
 
-        <CompanyDetail id={params.id} />
+        <CompanyDetail id={id} />
       </main>
     </AppShell>
   );

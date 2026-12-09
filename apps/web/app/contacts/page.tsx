@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 
 import { AppShell } from '@/components/AppShell';
 import { ContactsDashboard } from '@/components/ContactsDashboard';
@@ -35,12 +36,12 @@ export default function ContactsPage() {
       <main className="flex-1 p-md lg:p-lg flex flex-col gap-lg">
         <div className="flex flex-col gap-xs">
           <nav aria-label="Breadcrumb" className="flex items-center gap-sm">
-            <a
+            <Link
               href="/companies"
               className="font-label text-label-md text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change"
             >
               Companies
-            </a>
+            </Link>
             <span aria-hidden>/</span>
             <span className="font-label text-label-md text-light-on-surface">Contacts</span>
           </nav>

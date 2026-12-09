@@ -1,5 +1,6 @@
 'use client';
 
+import { use } from 'react';
 import Link from 'next/link';
 
 import { AppShell } from '@/components/AppShell';
@@ -10,7 +11,8 @@ import { ContactDetail } from '@/components/ContactDetail';
  * the app shell. `params.id` comes from the path; the detail component owns
  * fetching and the 404 state.
  */
-export default function ContactDetailPage({ params }: { params: { id: string } }) {
+export default function ContactDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
   return (
     <AppShell>
       <main className="flex-1 p-md lg:p-lg flex flex-col gap-lg min-w-0">
@@ -31,7 +33,7 @@ export default function ContactDetailPage({ params }: { params: { id: string } }
           </p>
         </div>
 
-        <ContactDetail id={params.id} />
+        <ContactDetail id={id} />
       </main>
     </AppShell>
   );
