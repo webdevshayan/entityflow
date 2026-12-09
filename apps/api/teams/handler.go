@@ -7,6 +7,7 @@ import (
 	"net/mail"
 	"strings"
 
+	"github.com/webdevshayan/entityflow/apps/api/audit"
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/internal/httputil"
 )
@@ -19,8 +20,9 @@ const maxNameBytes = 100
 
 // handler carries the dependencies shared by the team endpoints.
 type handler struct {
-	store Store
-	users auth.UserStore
+	store   Store
+	users   auth.UserStore
+	auditor audit.Sink
 }
 
 // NewHandler mounts the team routes on one subtree handler. The mux is
@@ -38,8 +40,12 @@ type handler struct {
 //
 // Instance-level owners/admins bypass the team-role walls so an instance
 // owner can always administer their own deployment.
-func NewHandler(store Store, users auth.UserStore) http.Handler {
-	h := &handler{store: store, users: users}
+//
+// The auditor receives one ledger row per successful mutation (issue #64
+// remainder): create/delete team and invite/role-change/remove member.
+// Nil skips recording, matching the CRM convention.
+func NewHandler(store Store, users auth.UserStore, auditor audit.Sink) http.Handler {
+	h := &handler{store: store, users: users, auditor: auditor}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/teams", h.handleCreate)
@@ -90,6 +96,7 @@ func (h *handler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	audit.RecordMutation(h.auditor, r, "team.created", "team", team.ID, nil, team)
 	httputil.WriteJSON(w, http.StatusCreated, team)
 }
 
@@ -226,9 +233,9 @@ func (h *handler) handleInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httputil.WriteJSON(w, http.StatusCreated, Member{
-		TeamID: teamID, UserID: user.ID, Email: user.Email, Role: body.Role,
-	})
+	invited := Member{TeamID: teamID, UserID: user.ID, Email: user.Email, Role: body.Role}
+	audit.RecordMutation(h.auditor, r, "team.member.invited", "team_member", user.ID, nil, invited)
+	httputil.WriteJSON(w, http.StatusCreated, invited)
 }
 
 // handleUpdateRole changes one member's team role.
@@ -269,6 +276,13 @@ func (h *handler) handleUpdateRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	user, known := h.users.UserByID(targetID)
+	email := ""
+	if known {
+		email = user.Email
+	}
+
+	before := Member{TeamID: teamID, UserID: targetID, Email: email, Role: targetRole}
 	if err := h.store.UpdateMemberRole(teamID, targetID, body.Role); errors.Is(err, ErrNoMember) {
 		httputil.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
 
@@ -283,15 +297,9 @@ func (h *handler) handleUpdateRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, known := h.users.UserByID(targetID)
-	email := ""
-	if known {
-		email = user.Email
-	}
-
-	httputil.WriteJSON(w, http.StatusOK, Member{
-		TeamID: teamID, UserID: targetID, Email: email, Role: body.Role,
-	})
+	after := Member{TeamID: teamID, UserID: targetID, Email: email, Role: body.Role}
+	audit.RecordMutation(h.auditor, r, "team.member.role_updated", "team_member", targetID, before, after)
+	httputil.WriteJSON(w, http.StatusOK, after)
 }
 
 // handleRemove removes one member from the team.
@@ -322,6 +330,13 @@ func (h *handler) handleRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	user, known := h.users.UserByID(targetID)
+	email := ""
+	if known {
+		email = user.Email
+	}
+	before := Member{TeamID: teamID, UserID: targetID, Email: email, Role: targetRole}
+
 	if err := h.store.RemoveMember(teamID, targetID); errors.Is(err, ErrNoMember) {
 		httputil.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
 
@@ -336,6 +351,7 @@ func (h *handler) handleRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	audit.RecordMutation(h.auditor, r, "team.member.removed", "team_member", targetID, before, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -349,6 +365,13 @@ func (h *handler) handleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	before, ok := h.store.TeamByID(teamID)
+	if !ok {
+		httputil.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
+
+		return
+	}
+
 	if err := h.store.DeleteTeam(teamID); errors.Is(err, ErrNotFound) {
 		httputil.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
 
@@ -358,6 +381,8 @@ func (h *handler) handleDelete(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
+
+	audit.RecordMutation(h.auditor, r, "team.deleted", "team", teamID, before, nil)
 
 	w.WriteHeader(http.StatusNoContent)
 }
