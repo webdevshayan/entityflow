@@ -13,7 +13,7 @@ type failingStore struct {
 	Store
 }
 
-func (f *failingStore) Append(entry Entry) (Entry, error) {
+func (f *failingStore) Append(_ Entry) (Entry, error) {
 	return Entry{}, errors.New("append unavailable")
 }
 

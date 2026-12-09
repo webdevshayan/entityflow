@@ -44,7 +44,7 @@ type brokenGetStore struct {
 	crm.Store
 }
 
-func (b *brokenGetStore) GetCompany(tenantID, id string) (crm.Company, error) {
+func (b *brokenGetStore) GetCompany(_ string, id string) (crm.Company, error) {
 	return crm.Company{}, errors.New("snapshot read unavailable")
 }
 
