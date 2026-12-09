@@ -12,6 +12,7 @@ module.exports = {
     'plugin:@typescript-eslint/recommended',
     'plugin:react/recommended',
     'plugin:react-hooks/recommended',
+    'plugin:@next/next/recommended-legacy',
     'prettier',
   ],
   plugins: ['@typescript-eslint', 'react', 'react-hooks'],
