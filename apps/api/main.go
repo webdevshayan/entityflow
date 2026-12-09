@@ -4,8 +4,10 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -16,6 +18,7 @@ import (
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/chat"
 	"github.com/webdevshayan/entityflow/apps/api/crm"
+	"github.com/webdevshayan/entityflow/apps/api/internal/db"
 	"github.com/webdevshayan/entityflow/apps/api/internal/httputil"
 	"github.com/webdevshayan/entityflow/apps/api/internal/limiter"
 	"github.com/webdevshayan/entityflow/apps/api/internal/llm"
@@ -98,6 +101,50 @@ func envOrDefault(key, fallback string) string {
 	}
 
 	return fallback
+}
+
+// migrateTimeout bounds the startup migration so a hung database fails the
+// boot fast instead of hanging the request handler forever.
+const migrateTimeout = 30 * time.Second
+
+// nopCloser adapts the in-memory path (nothing to close) to the *sql.DB
+// shape so callers treat both persistence modes identically.
+type nopCloser struct{}
+
+func (nopCloser) Close() error { return nil }
+
+// storesFromEnv builds the persistence layer from the environment:
+//
+//   - DATABASE_URL set → libSQL (Turso in production): open the database,
+//     apply the embedded migrations idempotently, and return the SQL
+//     stores. Errors are credential-safe by the internal/db contract and
+//     fail the boot — a serverless function without its database must not
+//     pretend to be healthy.
+//   - DATABASE_URL unset → in-memory stores with the historical
+//     restart-loses-data behavior, so local `go run .` and token-less
+//     previews keep working unchanged.
+func storesFromEnv(logger *log.Logger) (auth.UserStore, leads.Store, io.Closer, error) {
+	cfg := db.ConfigFromEnv()
+	if cfg.URL == "" {
+		logger.Println("DATABASE_URL not set — using in-memory stores; data is lost on restart")
+		return auth.NewInMemoryUserStore(), leads.NewInMemoryStore(), nopCloser{}, nil
+	}
+
+	database, err := db.Open(cfg)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), migrateTimeout)
+	defer cancel()
+	if err := db.Migrate(ctx, database); err != nil {
+		_ = database.Close()
+		return nil, nil, nil, err
+	}
+
+	logger.Println("libSQL stores active: migrations applied, data persists across restarts")
+
+	return auth.NewSQLUserStore(database, logger), leads.NewSQLStore(database, logger), database, nil
 }
 
 // Server timeout budget — all of the server's deadlines in one place.
@@ -210,9 +257,17 @@ func serverSecret() string {
 func main() {
 	port := portFromEnv(os.Getenv("PORT"))
 
+	userStore, leadsStore, closeStore, err := storesFromEnv(log.Default())
+	if err != nil {
+		// Error strings from the db package are credential-safe by
+		// construction: no URL, no token, no DSN ever appears.
+		log.Fatal(err)
+	}
+	defer func() { _ = closeStore.Close() }()
+
 	srv := &http.Server{
 		Addr:              ":" + strconv.Itoa(port),
-		Handler:           NewMux(auth.NewInMemoryUserStore(), leads.NewInMemoryStore(), crm.NewInMemoryStore(), llm.NewHTTPClient(chatEndpoint(), llm.DefaultTimeout), serverSecret()),
+		Handler:           NewMux(userStore, leadsStore, crm.NewInMemoryStore(), llm.NewHTTPClient(chatEndpoint(), llm.DefaultTimeout), serverSecret()),
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      writeTimeout,
