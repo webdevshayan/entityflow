@@ -11,11 +11,7 @@ import { LeadDetail } from '@/components/LeadDetail';
  * app shell. `params.id` comes from the path; the detail component owns
  * fetching and the 404 state.
  */
-export default function LeadDetailPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
+export default function LeadDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   return (
     <AppShell>

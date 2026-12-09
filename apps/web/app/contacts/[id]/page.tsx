@@ -11,11 +11,7 @@ import { ContactDetail } from '@/components/ContactDetail';
  * the app shell. `params.id` comes from the path; the detail component owns
  * fetching and the 404 state.
  */
-export default function ContactDetailPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
+export default function ContactDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   return (
     <AppShell>
