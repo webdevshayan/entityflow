@@ -184,6 +184,15 @@ func recordMutation(auditor Auditor, r *http.Request, action, entityType, entity
 	auditor.Record(entry)
 }
 
+// recordBeforeMissing writes the ledger row when the pre-mutation snapshot
+// read failed but the mutation itself succeeded (review round 2, minor #3):
+// silence would hide a real change, so the row carries an empty before
+// snapshot and a .before-missing action flag that keeps the row queryable
+// by the base action prefix.
+func recordBeforeMissing(auditor Auditor, r *http.Request, action, entityType, entityID string, after any) {
+	recordMutation(auditor, r, action+".before-missing", entityType, entityID, map[string]any{}, after)
+}
+
 // --- Companies ---
 
 // companiesHandler carries the companies endpoints' shared dependency.
@@ -309,6 +318,8 @@ func (h *companiesHandler) handleUpdate(w http.ResponseWriter, r *http.Request) 
 
 	if beforeErr == nil {
 		recordMutation(h.auditor, r, "crm.company.updated", "company", updated.ID, before, updated)
+	} else {
+		recordBeforeMissing(h.auditor, r, "crm.company.updated", "company", updated.ID, updated)
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, updated)
@@ -325,6 +336,8 @@ func (h *companiesHandler) handleDelete(w http.ResponseWriter, r *http.Request) 
 
 	if beforeErr == nil {
 		recordMutation(h.auditor, r, "crm.company.deleted", "company", before.ID, before, nil)
+	} else {
+		recordBeforeMissing(h.auditor, r, "crm.company.deleted", "company", r.PathValue("id"), nil)
 	}
 
 	w.WriteHeader(http.StatusNoContent)
@@ -467,6 +480,8 @@ func (h *contactsHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 
 	if beforeErr == nil {
 		recordMutation(h.auditor, r, "crm.contact.updated", "contact", updated.ID, before, updated)
+	} else {
+		recordBeforeMissing(h.auditor, r, "crm.contact.updated", "contact", updated.ID, updated)
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, updated)
@@ -483,6 +498,8 @@ func (h *contactsHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
 
 	if beforeErr == nil {
 		recordMutation(h.auditor, r, "crm.contact.deleted", "contact", before.ID, before, nil)
+	} else {
+		recordBeforeMissing(h.auditor, r, "crm.contact.deleted", "contact", r.PathValue("id"), nil)
 	}
 
 	w.WriteHeader(http.StatusNoContent)
@@ -681,6 +698,8 @@ func (h *dealsHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 
 	if beforeErr == nil {
 		recordMutation(h.auditor, r, "crm.deal.updated", "deal", updated.ID, before, updated)
+	} else {
+		recordBeforeMissing(h.auditor, r, "crm.deal.updated", "deal", updated.ID, updated)
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, updated)
@@ -716,6 +735,8 @@ func (h *dealsHandler) handleMoveStage(w http.ResponseWriter, r *http.Request) {
 
 	if beforeErr == nil {
 		recordMutation(h.auditor, r, "crm.deal.stage_moved", "deal", updated.ID, before, updated)
+	} else {
+		recordBeforeMissing(h.auditor, r, "crm.deal.stage_moved", "deal", updated.ID, updated)
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, updated)
@@ -732,6 +753,8 @@ func (h *dealsHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
 
 	if beforeErr == nil {
 		recordMutation(h.auditor, r, "crm.deal.deleted", "deal", before.ID, before, nil)
+	} else {
+		recordBeforeMissing(h.auditor, r, "crm.deal.deleted", "deal", r.PathValue("id"), nil)
 	}
 
 	w.WriteHeader(http.StatusNoContent)
@@ -968,6 +991,8 @@ func (h *tasksHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 
 	if beforeErr == nil {
 		recordMutation(h.auditor, r, "crm.task.updated", "task", updated.ID, before, updated)
+	} else {
+		recordBeforeMissing(h.auditor, r, "crm.task.updated", "task", updated.ID, updated)
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, updated)
@@ -984,6 +1009,8 @@ func (h *tasksHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
 
 	if beforeErr == nil {
 		recordMutation(h.auditor, r, "crm.task.deleted", "task", before.ID, before, nil)
+	} else {
+		recordBeforeMissing(h.auditor, r, "crm.task.deleted", "task", r.PathValue("id"), nil)
 	}
 
 	w.WriteHeader(http.StatusNoContent)
