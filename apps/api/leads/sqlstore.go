@@ -219,10 +219,15 @@ func (s *SQLStore) Delete(tenantID, id string) error {
 	return nil
 }
 
-// formatTime is the one serialization the store writes; timestamps are
-// RFC3339Nano in UTC, lexicographically ordered and parseable everywhere.
+// formatTime is the one serialization the store writes; timestamps are UTC
+// with a fixed-width nanosecond fraction so lexicographic order equals
+// chronological order — the property the keyset walk (ListCursor) needs.
+// Historical rows written with the trimmed RFC3339Nano format still parse
+// everywhere; within-one-second mis-ordering against those legacy rows is
+// documented in docs/turso-migration-dry-run.md (production starts from a
+// fresh Turso database, so no legacy rows exist there).
 func formatTime(t time.Time) string {
-	return t.UTC().Format(time.RFC3339Nano)
+	return t.UTC().Format("2006-01-02T15:04:05.000000000Z07:00")
 }
 
 // parseTime is the matching read side of formatTime.
@@ -233,4 +238,61 @@ func parseTime(raw string) (time.Time, error) {
 // wrap prefixes storage errors without including tenant or lead values.
 func (s *SQLStore) wrap(op string, err error) error {
 	return fmt.Errorf("leads store: %s failed: %w", op, err)
+}
+
+// ListCursor serves one keyset page of the tenant's leads, newest first,
+// anchored on (created_at DESC, id DESC). cursor "" starts the walk; a
+// malformed cursor is ErrInvalidCursor. The anchor rides the query as a
+// string in the store's fixed-width format, so the comparison stays
+// index-friendly text ordering rather than per-row date parsing.
+func (s *SQLStore) ListCursor(tenantID, cursor string, limit int) ([]Lead, string, int, error) {
+	limit = clampCursorLimit(limit)
+
+	var anchorTS time.Time
+	var anchorID string
+	if cursor != "" {
+		ts, id, err := DecodeCursor(cursor)
+		if err != nil {
+			return nil, "", 0, ErrInvalidCursor
+		}
+		anchorTS, anchorID = ts, id
+	}
+
+	var total int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM leads WHERE tenant_id = ?", tenantID).Scan(&total); err != nil {
+		return nil, "", 0, s.wrap("count tenant leads", err)
+	}
+
+	anchor := formatTime(anchorTS)
+
+	rows, err := s.db.Query(
+		"SELECT "+leadColumns+" FROM leads WHERE tenant_id = ? AND "+
+			"(created_at < ? OR (created_at = ? AND id < ?)) "+
+			"ORDER BY created_at DESC, id DESC LIMIT ?",
+		tenantID, anchor, anchor, anchorID, limit,
+	)
+	if err != nil {
+		return nil, "", 0, s.wrap("list leads cursor", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	items := make([]Lead, 0, limit)
+	for rows.Next() {
+		lead, err := scanLead(rows)
+		if err != nil {
+			return nil, "", 0, s.wrap("scan lead", err)
+		}
+		items = append(items, lead)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", 0, s.wrap("iterate leads", err)
+	}
+
+	next := ""
+	if len(items) == limit {
+		last := items[len(items)-1]
+		next = EncodeCursor(last.CreatedAt, last.ID)
+	}
+
+	return items, next, total, nil
 }
