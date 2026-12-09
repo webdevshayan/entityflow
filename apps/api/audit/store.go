@@ -10,6 +10,7 @@ import (
 	"errors"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/webdevshayan/entityflow/apps/api/internal/ids"
@@ -120,6 +121,12 @@ func (s *InMemoryStore) List(tenantID string, limit int) ([]Entry, int, error) {
 // focused package tests keep working without a ledger.
 type Recorder struct {
 	store Store
+
+	// appendFailures counts ledger appends that failed since process
+	// start. Record is advisory by design — failures never break the
+	// mutation path — but they must stay measurable so ledger gaps
+	// cannot hide (review round 2, minor #2).
+	appendFailures atomic.Int64
 }
 
 // NewRecorder wires a recorder over the store.
@@ -128,13 +135,26 @@ func NewRecorder(store Store) *Recorder {
 }
 
 // Record writes one entry. Append failures never bubble into the mutation
-// path — the ledger is advisory, not transactional.
+// path — the ledger is advisory, not transactional — and every failure is
+// counted in AppendFailures.
 func (r *Recorder) Record(entry Entry) {
 	if r == nil || r.store == nil {
 		return
 	}
 
-	_, _ = r.store.Append(entry)
+	if _, err := r.store.Append(entry); err != nil {
+		r.appendFailures.Add(1)
+	}
+}
+
+// AppendFailures reports how many ledger appends have failed since process
+// start. A nil recorder is a no-op seam, so it reports zero.
+func (r *Recorder) AppendFailures() int64 {
+	if r == nil {
+		return 0
+	}
+
+	return r.appendFailures.Load()
 }
 
 // compile-time guard: *Recorder satisfies the crm.Auditor shape by virtue

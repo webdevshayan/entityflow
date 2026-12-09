@@ -86,18 +86,23 @@ func NewMux(
 	// resolve handler serves both the exact path (POST /api/resolve) and
 	// the suggestions review subtree, so the outcomes the pipeline
 	// persists are exactly the ones the review surface lists — two
-	// instances would silently split that state. The per-tenant LLM budget
-	// stays on the exact route (issue #64 moved it from per-IP to
-	// per-tenant): list/merge/dismiss are cheap tenant-scoped store
-	// transitions, not provider calls, and every subtree request still
-	// passes auth.RequireAuth (issue #47 contract).
+	// instances would silently split that state. The per-tenant LLM
+	// budget covers the exact route plus the merge/dismiss transitions
+	// (review round 2, minor #1: they persist review outcomes, so they
+	// share the same budget — one limiter instance keeps it a single
+	// fixed window); list is a cheap tenant-scoped read and stays
+	// outside it, and every subtree request still passes
+	// auth.RequireAuth (issue #47 contract).
 	provider := resolve.NewHTTPProvider(
 		envOrDefault("LLM_BASE_URL", "https://api.openai.com/v1"),
 		envOrDefault("LLM_MODEL", "gpt-4o-mini"),
 		15*time.Second,
 	)
 	resolveAPI := resolve.NewHandler(leadsStore, provider, log.Default())
-	mux.Handle("/api/resolve", auth.RequireAuth(store, secret)(tenantLimited(resolveLimiterFromEnv(), resolveAPI)))
+	resolveBudget := resolveLimiterFromEnv()
+	mux.Handle("/api/resolve", auth.RequireAuth(store, secret)(tenantLimited(resolveBudget, resolveAPI)))
+	mux.Handle("POST /api/resolve/suggestions/{id}/merge", auth.RequireAuth(store, secret)(tenantLimited(resolveBudget, resolveAPI)))
+	mux.Handle("POST /api/resolve/suggestions/{id}/dismiss", auth.RequireAuth(store, secret)(tenantLimited(resolveBudget, resolveAPI)))
 	mux.Handle("/api/resolve/", auth.RequireAuth(store, secret)(resolveAPI))
 
 	// CRM core: companies, contacts, deals (with the stage-move API) and
