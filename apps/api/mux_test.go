@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/webdevshayan/entityflow/apps/api/auth"
+	"github.com/webdevshayan/entityflow/apps/api/crm"
 	"github.com/webdevshayan/entityflow/apps/api/internal/llm"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
 )
@@ -55,7 +57,7 @@ func TestAuthMiddlewareRoutes(t *testing.T) {
 		t.Fatalf("seed user: %v", err)
 	}
 
-	handler := NewMux(store, leads.NewInMemoryStore(), stubProvider{}, wiringSecret)
+	handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), stubProvider{}, wiringSecret)
 
 	tests := []struct {
 		name   string
@@ -113,6 +115,40 @@ func TestAuthMiddlewareRoutes(t *testing.T) {
 			body: `{"message":"hello"}`, token: "Bearer garbage",
 			want: http.StatusUnauthorized,
 		},
+		{
+			name: "companies route rejects missing token", method: http.MethodGet, target: "/api/companies",
+			want: http.StatusUnauthorized,
+		},
+		{
+			name: "contacts route rejects missing token", method: http.MethodGet, target: "/api/contacts",
+			want: http.StatusUnauthorized,
+		},
+		{
+			name: "deals route rejects missing token", method: http.MethodGet, target: "/api/deals",
+			want: http.StatusUnauthorized,
+		},
+		{
+			name: "deal stage move rejects missing token", method: http.MethodPatch, target: "/api/deals/some-id/stage",
+			body: `{"stage":"won"}`,
+			want: http.StatusUnauthorized,
+		},
+		{
+			name: "tasks route rejects missing token", method: http.MethodGet, target: "/api/tasks",
+			want: http.StatusUnauthorized,
+		},
+		{
+			name: "search route rejects missing token", method: http.MethodGet, target: "/api/search?q=acme",
+			want: http.StatusUnauthorized,
+		},
+		{
+			name: "agent run rejects missing token", method: http.MethodPost, target: "/api/agent/run",
+			body: `{"agent":"lead-score"}`,
+			want: http.StatusUnauthorized,
+		},
+		{
+			name: "agent runs log rejects missing token", method: http.MethodGet, target: "/api/agent/runs",
+			want: http.StatusUnauthorized,
+		},
 	}
 
 	for _, tt := range tests {
@@ -150,7 +186,7 @@ func TestExpensiveRoutesRateLimited(t *testing.T) {
 		t.Fatalf("seed user: %v", err)
 	}
 
-	handler := NewMux(store, leads.NewInMemoryStore(), stubProvider{}, wiringSecret)
+	handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), stubProvider{}, wiringSecret)
 	token := "Bearer " + signHS256(t, wiringSecret, user.ID)
 
 	for _, path := range []string{"/api/resolve", "/api/leads/upload"} {
@@ -179,4 +215,118 @@ func TestExpensiveRoutesRateLimited(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestCRMAndAgentRoutesWired: the CRM surface (companies, deals + stage
+// move, tasks, search) and the agents dispatcher are reachable through the
+// composed mux with a valid token — a wiring-level contract beyond the
+// package tests, following the NewMux audit pattern.
+func TestCRMAndAgentRoutesWired(t *testing.T) {
+	store := auth.NewInMemoryUserStore()
+	user := seedUserForWiring(t, store)
+	handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), stubProvider{}, wiringSecret)
+	token := "Bearer " + signHS256(t, wiringSecret, user.ID)
+
+	do := func(method, target, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		req.Header.Set("Authorization", token)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		return rec
+	}
+
+	rec := do(http.MethodPost, "/api/companies", `{"name":"Acme Corp","domain":"acme.com"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create company status = %d, want 201 (body: %s)", rec.Code, rec.Body.String())
+	}
+	var company struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &company); err != nil || company.ID == "" {
+		t.Fatalf("created company has no id: %s", rec.Body.String())
+	}
+
+	rec = do(http.MethodPost, "/api/deals", `{"name":"Acme renewal","company_id":"`+company.ID+`","value_cents":120000,"close_date":"2026-06-30"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create deal status = %d, want 201", rec.Code)
+	}
+	var deal struct {
+		ID    string `json:"id"`
+		Stage string `json:"stage"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &deal); err != nil || deal.ID == "" {
+		t.Fatalf("created deal has no id: %s", rec.Body.String())
+	}
+	if deal.Stage != "discovery" {
+		t.Errorf("default stage = %q, want discovery", deal.Stage)
+	}
+
+	rec = do(http.MethodPatch, "/api/deals/"+deal.ID+"/stage", `{"stage":"qualified"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("stage move status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+
+	rec = do(http.MethodPost, "/api/tasks", `{"type":"call","subject":"Discovery call","entity_type":"company","entity_id":"`+company.ID+`"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create task status = %d, want 201", rec.Code)
+	}
+
+	// The per-entity activity feed sees the task through the query filters.
+	rec = do(http.MethodGet, "/api/tasks?entity_type=company&entity_id="+company.ID, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("activity feed status = %d, want 200", rec.Code)
+	}
+	var feed struct {
+		Data []map[string]any `json:"data"`
+		Meta map[string]int   `json:"meta"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &feed); err != nil || feed.Meta["total"] != 1 {
+		t.Fatalf("activity feed = %+v, want exactly the seeded task", feed)
+	}
+
+	rec = do(http.MethodGet, "/api/search?q=acme", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("search status = %d, want 200", rec.Code)
+	}
+	var search struct {
+		Results struct {
+			Companies []map[string]any `json:"companies"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &search); err != nil || len(search.Results.Companies) != 1 {
+		t.Fatalf("search companies = %+v, want the seeded company", search.Results.Companies)
+	}
+
+	rec = do(http.MethodPost, "/api/agent/run", `{"agent":"deal-risk"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("agent run status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	rec = do(http.MethodGet, "/api/agent/runs", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("agent runs list status = %d, want 200", rec.Code)
+	}
+	var runs struct {
+		Meta map[string]int `json:"meta"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &runs); err != nil || runs.Meta["total"] != 1 {
+		t.Fatalf("run log total = %+v, want 1", runs.Meta)
+	}
+}
+
+// seedUserForWiring seeds one bcrypt user for the wiring test.
+func seedUserForWiring(t *testing.T, store auth.UserStore) auth.User {
+	t.Helper()
+
+	hash, err := bcrypt.GenerateFromPassword([]byte("correct horse battery"), 10)
+	if err != nil {
+		t.Fatalf("hash password: %v", err)
+	}
+	user, err := store.CreateUser("wiring@example.com", string(hash))
+	if err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+
+	return user
 }
