@@ -5,8 +5,103 @@
  * data:`) needs no third-party exemptions — the Google Fonts @import this
  * file used to carry was refused by that CSP in production, silently falling
  * back to system sans. Icons are inline SVG (components/icons.tsx), not an
- * icon font. */
+ * icon font.
+ *
+ * Responsive contract (mobile-first audit): data tables collapse into
+ * stacked cards under 640px — every cell self-labels through the CSS
+ * `::before` content trick reading its `data-label` attribute, so a 360px
+ * viewport never scrolls horizontally on a record list. */
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* ef-table-cards: a data table that becomes stacked cards under 640px.
+ * Usage: <table class="ef-table-cards w-full ..."> with <td data-label="Name">
+ * on every body cell. The header row disappears (its labels moved into the
+ * cells) and each row becomes a bordered card. */
+@media (max-width: 639px) {
+  .ef-table-cards thead {
+    display: none;
+  }
+
+  .ef-table-cards tbody,
+  .ef-table-cards tr,
+  .ef-table-cards td {
+    display: block;
+    width: 100%;
+  }
+
+  .ef-table-cards tr {
+    border: 1px solid #e5e5e5;
+    border-radius: 8px;
+    background: #ffffff;
+    margin-bottom: 12px;
+    padding: 4px 0;
+  }
+
+  .ef-table-cards tbody tr:last-child {
+    margin-bottom: 0;
+  }
+
+  .ef-table-cards td {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 8px 16px;
+    text-align: right;
+  }
+
+  .ef-table-cards td::before {
+    content: attr(data-label);
+    font-weight: 500;
+    font-size: 12px;
+    line-height: 16px;
+    letter-spacing: 0.01em;
+    color: #666666;
+    text-align: left;
+    flex-shrink: 0;
+  }
+
+  .ef-table-cards td.ef-cell-actions::before,
+  .ef-table-cards td.ef-cell-icon::before {
+    content: none;
+  }
+}
+
+/* Kanban board: columns scroll horizontally on mobile with scroll snapping
+ * so each pipeline stage lands cleanly in view. */
+.ef-kanban {
+  display: flex;
+  gap: 16px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 8px;
+}
+
+.ef-kanban > * {
+  scroll-snap-align: start;
+  flex: 0 0 auto;
+  width: 264px;
+}
+
+@media (min-width: 768px) {
+  .ef-kanban > * {
+    width: auto;
+    flex: 1 1 0;
+  }
+}
+
+/* Thin, quiet scrollbars for the horizontally scrolling surfaces. */
+.ef-kanban::-webkit-scrollbar,
+.ef-scroll-x::-webkit-scrollbar {
+  height: 8px;
+}
+
+.ef-kanban::-webkit-scrollbar-thumb,
+.ef-scroll-x::-webkit-scrollbar-thumb {
+  background: #e5e5e5;
+  border-radius: 9999px;
+}

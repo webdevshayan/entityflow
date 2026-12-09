@@ -128,8 +128,8 @@ export function LeadsDashboard({ filter = '' }: { filter?: string }) {
       )}
 
       <div className="w-full bg-light-surface border border-light-outline rounded overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left">
+        <div className="overflow-x-auto ef-scroll-x">
+          <table className="ef-table-cards w-full border-collapse text-left">
             <caption className="sr-only">Leads for your tenant</caption>
             <thead>
               <tr className="border-b border-light-outline bg-light-background">
@@ -159,7 +159,7 @@ export function LeadsDashboard({ filter = '' }: { filter?: string }) {
                   key={lead.id}
                   className="hover:bg-light-surface-container transition-colors duration-state-change"
                 >
-                  <td className="px-md py-md">
+                  <td className="px-md py-md ef-cell-icon">
                     <input
                       type="checkbox"
                       aria-label={`Select ${lead.name}`}
@@ -168,12 +168,12 @@ export function LeadsDashboard({ filter = '' }: { filter?: string }) {
                       className={checkboxClass}
                     />
                   </td>
-                  <td className="px-md py-md font-label text-label-lg text-light-on-surface">
+                  <td data-label="Name" className="px-md py-md font-label text-label-lg text-light-on-surface">
                     {lead.name}
                   </td>
-                  <td className={rowCell}>{lead.company}</td>
-                  <td className={rowCellMuted}>{lead.email}</td>
-                  <td className="px-md py-md">
+                  <td data-label="Company" className={rowCell}>{lead.company}</td>
+                  <td data-label="Email" className={rowCellMuted}>{lead.email}</td>
+                  <td data-label="Status" className="px-md py-md">
                     <StatusPill status={lead.status} />
                   </td>
                 </tr>

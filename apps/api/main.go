@@ -12,8 +12,10 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/webdevshayan/entityflow/apps/api/agents"
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/chat"
+	"github.com/webdevshayan/entityflow/apps/api/crm"
 	"github.com/webdevshayan/entityflow/apps/api/internal/httputil"
 	"github.com/webdevshayan/entityflow/apps/api/internal/limiter"
 	"github.com/webdevshayan/entityflow/apps/api/internal/llm"
@@ -25,7 +27,7 @@ import (
 // NewMux wires every API route in one place so routing stays flat and easy
 // to audit. Public: /api/health and /api/auth/*; every other /api route is
 // wrapped in auth.RequireAuth — new protected routes must follow the pattern.
-func NewMux(store auth.UserStore, leadsStore leads.Store, chatProvider llm.Client, secret string) http.Handler {
+func NewMux(store auth.UserStore, leadsStore leads.Store, crmStore *crm.InMemoryStore, chatProvider llm.Client, secret string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", HealthHandler)
 	mux.Handle("/api/auth/", auth.NewAuthHandler(store, secret))
@@ -53,6 +55,28 @@ func NewMux(store auth.UserStore, leadsStore leads.Store, chatProvider llm.Clien
 		15*time.Second,
 	)
 	mux.Handle("/api/resolve", auth.RequireAuth(secret)(rateLimited(resolveLimiterFromEnv(), resolve.NewHandler(leadsStore, provider, log.Default()))))
+
+	// CRM core: companies, contacts, deals (with the stage-move API) and
+	// tasks/activities (with the per-entity activity feed), all sharing
+	// one tenant-scoped store over the leads data model.
+	companiesAPI := auth.RequireAuth(secret)(crm.NewCompaniesHandler(crmStore))
+	mux.Handle("/api/companies", companiesAPI)
+	mux.Handle("/api/companies/", companiesAPI)
+	contactsAPI := auth.RequireAuth(secret)(crm.NewContactsHandler(crmStore))
+	mux.Handle("/api/contacts", contactsAPI)
+	mux.Handle("/api/contacts/", contactsAPI)
+	dealsAPI := auth.RequireAuth(secret)(crm.NewDealsHandler(crmStore))
+	mux.Handle("/api/deals", dealsAPI)
+	mux.Handle("/api/deals/", dealsAPI)
+	tasksAPI := auth.RequireAuth(secret)(crm.NewTasksHandler(crmStore))
+	mux.Handle("/api/tasks", tasksAPI)
+	mux.Handle("/api/tasks/", tasksAPI)
+	mux.Handle("/api/search", auth.RequireAuth(secret)(crm.NewSearchHandler(crmStore, leadsStore)))
+
+	// Deterministic server-side agents (no external AI calls, no keys):
+	// the dispatcher shares the CRM and leads stores and keeps the run log.
+	dispatcher := agents.NewDispatcher(crmStore, leadsStore)
+	mux.Handle("/api/agent/", auth.RequireAuth(secret)(agents.NewHandler(dispatcher)))
 
 	// Security headers ride on every response (issue #13).
 	return securityHeaders(mux)
@@ -179,7 +203,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + strconv.Itoa(port),
-		Handler:           NewMux(auth.NewInMemoryUserStore(), leads.NewInMemoryStore(), llm.NewHTTPClient(chatEndpoint(), llm.DefaultTimeout), serverSecret()),
+		Handler:           NewMux(auth.NewInMemoryUserStore(), leads.NewInMemoryStore(), crm.NewInMemoryStore(), llm.NewHTTPClient(chatEndpoint(), llm.DefaultTimeout), serverSecret()),
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      writeTimeout,
