@@ -18,10 +18,12 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/webdevshayan/entityflow/apps/api/audit"
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/crm"
 	"github.com/webdevshayan/entityflow/apps/api/internal/limiter"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
+	"github.com/webdevshayan/entityflow/apps/api/teams"
 )
 
 func loginBody(email, password string) string {
@@ -58,7 +60,7 @@ func newAuditMux(t *testing.T) (http.Handler, auth.User) {
 
 	store := auth.NewInMemoryUserStore()
 	user := seedUser(t, store)
-	handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), stubProvider{}, wiringSecret)
+	handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), teams.NewInMemoryStore(), audit.NewInMemoryStore(), stubProvider{}, wiringSecret)
 
 	return handler, user
 }
@@ -161,7 +163,7 @@ func TestSQLiPayloadTreatedAsData(t *testing.T) {
 	store := auth.NewInMemoryUserStore()
 	user := seedUser(t, store)
 	leadsStore := leads.NewInMemoryStore()
-	handler := NewMux(store, leadsStore, crm.NewInMemoryStore(), stubProvider{}, wiringSecret)
+	handler := NewMux(store, leadsStore, crm.NewInMemoryStore(), teams.NewInMemoryStore(), audit.NewInMemoryStore(), stubProvider{}, wiringSecret)
 	token := "Bearer " + signHS256(t, wiringSecret, user.ID)
 
 	create := func(name string) *httptest.ResponseRecorder {

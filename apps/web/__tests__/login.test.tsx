@@ -64,10 +64,16 @@ describe('login page', () => {
     expect(screen.queryByText(/soc2/i)).toBeNull();
     expect(screen.queryByText(/certified/i)).toBeNull();
     expect(screen.queryByText(/enterprise v/i)).toBeNull();
-    // Dead in-page anchors: forgot-password / signup routes do not exist.
+    // Dead in-page anchors: forgot-password does not exist (no email flow yet).
     expect(screen.queryByText(/forgot password/i)).toBeNull();
-    expect(screen.queryByText(/sign up/i)).toBeNull();
     expect(document.querySelectorAll('a[href^="#"]').length).toBe(0);
+  });
+
+  it('links to the register page for new accounts', () => {
+    render(<LoginPage />);
+
+    const link = screen.getByRole('link', { name: /create an account/i });
+    expect(link.getAttribute('href')).toBe('/register');
   });
 
   it('posts the entered credentials to /api/auth/login', async () => {

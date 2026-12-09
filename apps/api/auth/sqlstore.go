@@ -31,6 +31,29 @@ func NewSQLUserStore(database *sql.DB, logger *log.Logger) *SQLUserStore {
 	return &SQLUserStore{db: database, logger: logger}
 }
 
+// userColumns lists the users projection once: every read must agree on the
+// shape, and role joined the schema in migration 0002 with a NOT NULL
+// default, so historical rows scan fine.
+const userColumns = "id, email, password_hash, role"
+
+// scanUser scans one user row in the userColumns order.
+func scanUser(row interface{ Scan(...any) error }) (User, error) {
+	var user User
+	err := row.Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role)
+
+	return user, err
+}
+
+// instanceRoleFor assigns the registration-order role: the very first user
+// of an instance is its owner, everyone after is a member.
+func instanceRoleFor(userCount int) string {
+	if userCount == 0 {
+		return RoleOwner
+	}
+
+	return RoleMember
+}
+
 // CreateUser stores a new user and returns it, or ErrEmailTaken /
 // ErrUserStoreFull — the same semantics and check order as the in-memory
 // store: duplicate email first, then the global user cap, then the insert.
@@ -54,10 +77,10 @@ func (s *SQLUserStore) CreateUser(email, passwordHash string) (User, error) {
 		return User{}, ErrUserStoreFull
 	}
 
-	user := User{ID: ids.New(), Email: email, PasswordHash: passwordHash}
+	user := User{ID: ids.New(), Email: email, PasswordHash: passwordHash, Role: instanceRoleFor(count)}
 	if _, err := s.db.Exec(
-		"INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)",
-		user.ID, user.Email, user.PasswordHash, time.Now().UTC().Format(time.RFC3339Nano),
+		"INSERT INTO users (id, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)",
+		user.ID, user.Email, user.PasswordHash, user.Role, time.Now().UTC().Format(time.RFC3339Nano),
 	); err != nil {
 		if db.IsUniqueViolation(err) {
 			// A concurrent registration raced past the SELECT; the UNIQUE
@@ -75,15 +98,33 @@ func (s *SQLUserStore) CreateUser(email, passwordHash string) (User, error) {
 // email here — login answers 401 invalid_credentials either way. The
 // database error is logged; the email value is never logged.
 func (s *SQLUserStore) UserByEmail(email string) (User, bool) {
-	var user User
-	err := s.db.QueryRow(
-		"SELECT id, email, password_hash FROM users WHERE email = ?", email,
-	).Scan(&user.ID, &user.Email, &user.PasswordHash)
+	user, err := scanUser(s.db.QueryRow(
+		"SELECT "+userColumns+" FROM users WHERE email = ?", email,
+	))
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, false
 	}
 	if err != nil {
 		s.logger.Printf("auth store: user lookup failed: %v", err)
+
+		return User{}, false
+	}
+
+	return user, true
+}
+
+// UserByID looks a user up by primary key — the middleware's per-request
+// identity load (fresh role, deleted users lose access immediately).
+func (s *SQLUserStore) UserByID(id string) (User, bool) {
+	user, err := scanUser(s.db.QueryRow(
+		"SELECT "+userColumns+" FROM users WHERE id = ?", id,
+	))
+	if errors.Is(err, sql.ErrNoRows) {
+		return User{}, false
+	}
+	if err != nil {
+		s.logger.Printf("auth store: user-by-id lookup failed: %v", err)
+
 		return User{}, false
 	}
 

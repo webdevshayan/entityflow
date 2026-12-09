@@ -64,11 +64,17 @@ func TestStoresFromEnvInMemoryFallback(t *testing.T) {
 	t.Setenv("DATABASE_URL", "")
 	t.Setenv("DATABASE_AUTH_TOKEN", "")
 
-	userStore, leadsStore, closer, err := storesFromEnv(log.New(io.Discard, "", 0))
+	userStore, leadsStore, crmStore, teamsStore, auditStore, closer, err := storesFromEnv(log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatalf("storesFromEnv() error = %v", err)
 	}
 	if _, ok := userStore.(*auth.InMemoryUserStore); !ok {
+		_ = crmStore
+		_ = teamsStore
+		_ = auditStore
+		_ = crmStore
+		_ = teamsStore
+		_ = auditStore
 		t.Fatalf("user store type = %T, want *auth.InMemoryUserStore", userStore)
 	}
 	if _, ok := leadsStore.(*leads.InMemoryStore); !ok {
@@ -87,7 +93,7 @@ func TestStoresFromEnvLibSQL(t *testing.T) {
 	t.Setenv("DATABASE_AUTH_TOKEN", "")
 
 	logger := log.New(io.Discard, "", 0)
-	userStore, leadsStore, closer, err := storesFromEnv(logger)
+	userStore, leadsStore, crmStore, teamsStore, auditStore, closer, err := storesFromEnv(logger)
 	if err != nil {
 		t.Fatalf("storesFromEnv() error = %v", err)
 	}
@@ -99,6 +105,13 @@ func TestStoresFromEnvLibSQL(t *testing.T) {
 	if _, ok := leadsStore.(*leads.SQLStore); !ok {
 		t.Fatalf("leads store type = %T, want *leads.SQLStore", leadsStore)
 	}
+	if teamsStore == nil {
+		t.Fatal("teams store is nil - team persistence must be wired")
+	}
+	if auditStore == nil {
+		t.Fatal("audit store is nil - the mutation ledger must be wired")
+	}
+	_ = crmStore
 
 	if _, err := userStore.CreateUser("persist@example.com", "hash-survives-restarts"); err != nil {
 		t.Fatalf("CreateUser() error = %v", err)
@@ -109,7 +122,7 @@ func TestStoresFromEnvLibSQL(t *testing.T) {
 
 	// Restart simulation: rebuild the persistence layer over the same URL;
 	// migrations must be a no-op and the data must still be there.
-	userStore2, leadsStore2, closer2, err := storesFromEnv(logger)
+	userStore2, leadsStore2, _, _, _, closer2, err := storesFromEnv(logger)
 	if err != nil {
 		t.Fatalf("storesFromEnv() after restart error = %v", err)
 	}
@@ -134,7 +147,7 @@ func TestStoresFromEnvRemoteURLRequiresToken(t *testing.T) {
 	t.Setenv("DATABASE_URL", "libsql://entityflow-example.turso.io")
 	t.Setenv("DATABASE_AUTH_TOKEN", "")
 
-	_, _, _, err := storesFromEnv(log.New(io.Discard, "", 0))
+	_, _, _, _, _, _, err := storesFromEnv(log.New(io.Discard, "", 0))
 	if !errors.Is(err, db.ErrAuthTokenRequired) {
 		t.Fatalf("storesFromEnv() error = %v, want db.ErrAuthTokenRequired", err)
 	}

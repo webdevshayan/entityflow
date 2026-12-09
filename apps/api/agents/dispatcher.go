@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/webdevshayan/entityflow/apps/api/audit"
 	"github.com/webdevshayan/entityflow/apps/api/crm"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
 )
@@ -41,10 +42,14 @@ var (
 type agentFunc func(d *Dispatcher, tenant, entityType, entityID string) (summary string, output any, confidence float64, err error)
 
 // Dispatcher owns the agent registry, the shared stores, and the run log.
+// runs and ledger may be nil-safe interfaces: WithAudit wires the mutation
+// ledger (issue #64) — every completed run and every task an agent creates
+// lands in it.
 type Dispatcher struct {
 	crmStore  crm.Store
 	leadStore leads.Store
 	runs      RunStore
+	ledger    audit.Store
 	now       func() time.Time
 }
 
@@ -57,6 +62,14 @@ func NewDispatcher(crmStore crm.Store, leadStore leads.Store) *Dispatcher {
 		runs:      NewInMemoryRunStore(),
 		now:       time.Now,
 	}
+}
+
+// WithAudit wires the mutation ledger; nil (the default) simply skips
+// recording, so token-less local runs keep working unchanged.
+func (d *Dispatcher) WithAudit(store audit.Store) *Dispatcher {
+	d.ledger = store
+
+	return d
 }
 
 // WithClock pins the clock — the deterministic seam the tests drive to age
@@ -106,13 +119,53 @@ func (d *Dispatcher) Run(tenant, agent, entityType, entityID string) (AgentRun, 
 		return AgentRun{}, err
 	}
 
-	return d.runs.Append(AgentRun{
+	run, err := d.runs.Append(AgentRun{
 		TenantID:     tenant,
 		Agent:        agent,
 		InputSummary: summary,
 		Output:       encoded,
 		Confidence:   confidence,
 	})
+	if err != nil {
+		return AgentRun{}, err
+	}
+
+	d.record(tenant, agent, run, output)
+
+	return run, nil
+}
+
+// record writes the run's audit rows (issue #64: audit rows for every
+// agents mutation): one row for the run itself, plus one row per task the
+// auto-task agent created. Actor is the agent identity; before stays empty
+// (runs and task creations are pure inserts).
+func (d *Dispatcher) record(tenant, agent string, run AgentRun, output any) {
+	if d.ledger == nil {
+		return
+	}
+
+	after, err := json.Marshal(map[string]any{
+		"agent": agent, "input_summary": run.InputSummary, "confidence": run.Confidence,
+	})
+	if err == nil {
+		_, _ = d.ledger.Append(audit.Entry{
+			TenantID: tenant, ActorID: "agent:" + agent, Action: "agents.run.completed",
+			EntityType: "agent_run", EntityID: run.ID, After: after,
+		})
+	}
+
+	if created, ok := output.(autoTaskOutput); ok {
+		for _, task := range created.Created {
+			taskJSON, err := json.Marshal(task)
+			if err != nil {
+				continue
+			}
+			_, _ = d.ledger.Append(audit.Entry{
+				TenantID: tenant, ActorID: "agent:" + agent, Action: "agents.task.created",
+				EntityType: "task", EntityID: task.ID, After: taskJSON,
+			})
+		}
+	}
 }
 
 // daysSince truncates the elapsed wall time to whole days.
