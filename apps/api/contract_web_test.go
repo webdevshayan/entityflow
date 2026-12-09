@@ -35,15 +35,20 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/webdevshayan/entityflow/apps/api/audit"
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/crm"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
+	"github.com/webdevshayan/entityflow/apps/api/teams"
 )
 
 // contractHarness builds the real mux with a local OpenAI-compatible mock,
 // one logged-in tenant, and helper closures for authenticated requests.
+// users maps the named tenants to their seeded records — RequireAuth
+// re-loads identities per request, so tokens must name real users.
 type contractHarness struct {
 	t       *testing.T
+	users   map[string]auth.User
 	handler http.Handler
 	token   string
 	byok    string
@@ -65,10 +70,21 @@ func newContractHarness(t *testing.T, mockContent string) *contractHarness {
 	t.Setenv("RESOLVE_RATE_LIMIT", "100")
 	t.Setenv("RESOLVE_RATE_LIMIT_WINDOW", "1m")
 
+	users := auth.NewInMemoryUserStore()
+	userA, err := users.CreateUser("tenant-a@contract.local", "correct horse battery")
+	if err != nil {
+		t.Fatalf("seed tenant-a: %v", err)
+	}
+	userB, err := users.CreateUser("tenant-b@contract.local", "correct horse battery")
+	if err != nil {
+		t.Fatalf("seed tenant-b: %v", err)
+	}
+
 	h := &contractHarness{
 		t:       t,
-		handler: NewMux(auth.NewInMemoryUserStore(), leads.NewInMemoryStore(), crm.NewInMemoryStore(), stubProvider{}, wiringSecret),
-		token:   "Bearer " + signHS256(t, wiringSecret, "tenant-a"),
+		users:   map[string]auth.User{"tenant-a": userA, "tenant-b": userB},
+		handler: NewMux(users, leads.NewInMemoryStore(), crm.NewInMemoryStore(), teams.NewInMemoryStore(), audit.NewInMemoryStore(), stubProvider{}, wiringSecret),
+		token:   "Bearer " + signHS256(t, wiringSecret, userA.ID),
 		byok:    "sk-user-key-123",
 	}
 
@@ -78,7 +94,12 @@ func newContractHarness(t *testing.T, mockContent string) *contractHarness {
 // asTenant returns the same mux viewed by another tenant, for the
 // cross-tenant 404 assertions.
 func (h *contractHarness) asTenant(subject string) *contractHarness {
-	return &contractHarness{t: h.t, handler: h.handler, token: "Bearer " + signHS256(h.t, wiringSecret, subject), byok: h.byok}
+	user, ok := h.users[subject]
+	if !ok {
+		h.t.Fatalf("asTenant(%q): no seeded user — add one in newContractHarness", subject)
+	}
+
+	return &contractHarness{t: h.t, handler: h.handler, token: "Bearer " + signHS256(h.t, wiringSecret, user.ID), byok: h.byok}
 }
 
 func (h *contractHarness) do(method, target, body string) *httptest.ResponseRecorder {

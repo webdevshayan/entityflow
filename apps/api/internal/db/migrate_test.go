@@ -141,8 +141,15 @@ func TestMigrateCreatesSchemaAndIsIdempotent(t *testing.T) {
 	if err := database.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil {
 		t.Fatalf("count schema_migrations error = %v", err)
 	}
-	if applied != 1 {
-		t.Fatalf("schema_migrations rows = %d, want 1 (migration re-applied on second run)", applied)
+	// One row per embedded migration file, and not one more: the second
+	// Migrate call must be a no-op. The count is derived from the embedded
+	// files so adding migrations never breaks the idempotence assertion.
+	names, err := migrationNames()
+	if err != nil {
+		t.Fatalf("migrationNames() error = %v", err)
+	}
+	if applied != len(names) {
+		t.Fatalf("schema_migrations rows = %d, want %d (migration re-applied on second run)", applied, len(names))
 	}
 }
 
