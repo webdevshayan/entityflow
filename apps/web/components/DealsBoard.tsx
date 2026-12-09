@@ -19,11 +19,11 @@ import { Icon } from '@/components/icons';
 /**
  * The deals pipeline as a kanban board: one column per stage, cards carrying
  * the deal's value, close date, and company, with one-tap stage moves that
- * drive PATCH /api/deals/{id}/stage. On mobile the columns scroll
- * horizontally with scroll snapping (see .ef-kanban in globals.css); on
- * desktop they share the row width. Terminal deals (won/lost) accept no
- * further moves — the API answers 409, and the board disables the controls
- * ahead of time.
+ * drive PATCH /api/deals/{id}/stage. Below 640px the stage columns stack
+ * vertically as full-width cards (issue #62 deep audit — no horizontal
+ * scrolling region); from 640px up they share the row width. Terminal deals
+ * (won/lost) accept no further moves — the API answers 409, and the board
+ * disables the controls ahead of time.
  */
 export function DealsBoard({
   filter = '',
@@ -162,7 +162,7 @@ export function DealsBoard({
                 aria-label={`${STAGE_LABELS[stage]} stage`}
                 className="bg-light-surface border border-light-outline rounded flex flex-col min-w-0"
               >
-                <header className="flex items-center justify-between px-md py-sm border-b border-light-outline">
+                <header className="flex items-center justify-between px-md py-sm border-b border-light-outline gap-sm">
                   <h2 className="font-label text-label-lg text-light-on-surface">
                     {STAGE_LABELS[stage]}
                   </h2>
