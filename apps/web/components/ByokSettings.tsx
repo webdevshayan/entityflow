@@ -66,7 +66,7 @@ export function ByokSettings() {
       role="dialog"
       aria-modal="true"
       aria-label="LLM API key settings"
-      className="relative z-20 w-full max-w-[400px] bg-light-surface text-light-on-surface border border-light-outline rounded shadow-[0_4px_12px_rgba(0,0,0,0.08)] overflow-hidden"
+      className="relative z-20 w-full sm:max-w-[400px] max-h-[85vh] overflow-y-auto bg-light-surface text-light-on-surface border border-light-outline rounded-t sm:rounded shadow-[0_4px_12px_rgba(0,0,0,0.08)]"
     >
       <header className="flex items-center justify-between px-lg py-md border-b border-light-outline">
         <h1 className="font-headline text-headline-md text-light-on-surface">Settings</h1>

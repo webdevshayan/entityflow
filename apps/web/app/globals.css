@@ -70,37 +70,34 @@
   }
 }
 
-/* Kanban board: columns scroll horizontally on mobile with scroll snapping
- * so each pipeline stage lands cleanly in view. */
+/* Kanban board (issue #62 deep audit): below 640px the stage columns stack
+ * vertically as full-width cards — no horizontal scrolling region anywhere
+ * on the deals page, matching the ef-table-cards contract. From 640px up
+ * the columns share the row width (flex, never overflow): narrow tablets
+ * get slim columns instead of a horizontal scrollbar. */
 .ef-kanban {
   display: flex;
+  flex-direction: column;
   gap: 16px;
-  overflow-x: auto;
-  scroll-snap-type: x mandatory;
-  -webkit-overflow-scrolling: touch;
-  padding-bottom: 8px;
 }
 
-.ef-kanban > * {
-  scroll-snap-align: start;
-  flex: 0 0 auto;
-  width: 264px;
-}
+@media (min-width: 640px) {
+  .ef-kanban {
+    flex-direction: row;
+  }
 
-@media (min-width: 768px) {
   .ef-kanban > * {
-    width: auto;
     flex: 1 1 0;
+    width: auto;
+    min-width: 0;
   }
 }
 
 /* Thin, quiet scrollbars for the horizontally scrolling surfaces. */
-.ef-kanban::-webkit-scrollbar,
 .ef-scroll-x::-webkit-scrollbar {
   height: 8px;
 }
 
-.ef-kanban::-webkit-scrollbar-thumb,
 .ef-scroll-x::-webkit-scrollbar-thumb {
   background: #e5e5e5;
   border-radius: 9999px;
