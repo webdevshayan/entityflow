@@ -1,7 +1,9 @@
-// dispatcher.go routes /api/agent/run payloads to the registered agents and
-// persists every execution into the run log. All agents are deterministic,
-// server-side rule engines over the stored CRM data — no external AI API
-// calls, no keys (BYOK chat stays a separate surface).
+// Package agents implements the deterministic CRM agents — auto-task,
+// deal-risk, lead-score and next-best-action — plus the dispatcher that
+// routes /api/agent/run payloads to the registered agents and the run-log
+// store behind the /agents panel. All agents are server-side rule engines
+// over the stored CRM data: no external AI API calls, no keys (BYOK chat
+// stays a separate surface).
 package agents
 
 import (

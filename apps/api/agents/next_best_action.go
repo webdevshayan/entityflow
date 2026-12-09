@@ -2,6 +2,7 @@
 // entity, a rule pass over the stored data produces an ordered, rationaled
 // list of suggested follow-ups. Deterministic rules only — the same stored
 // state always yields the same actions.
+
 package agents
 
 import (

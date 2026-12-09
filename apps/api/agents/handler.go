@@ -4,6 +4,7 @@
 // the handlers read the verified JWT sub as the tenant. These endpoints are
 // deterministic rule engines over stored data: they never call an external
 // AI provider and never touch the BYOK header.
+
 package agents
 
 import (
