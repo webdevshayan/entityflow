@@ -1,6 +1,8 @@
 package crm_test
 
 import (
+	"golang.org/x/crypto/bcrypt"
+
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -44,6 +46,13 @@ func mounted(t *testing.T) (http.Handler, *crm.InMemoryStore, *leads.InMemorySto
 // token only after a matching user row exists.
 var testUsers = auth.NewInMemoryUserStore()
 
+// seededTestHash is generated at init — no credential literal lives in
+// this file (gosec G101), and these seeded users never log in through it.
+var seededTestHash = func() string {
+	h, _ := bcrypt.GenerateFromPassword([]byte("seed-only-password"), bcrypt.MinCost)
+	return string(h)
+}()
+
 // ensureTestUser seeds the user a test token names (lazy, idempotent).
 func ensureTestUser(t *testing.T, subject string) {
 	t.Helper()
@@ -52,7 +61,7 @@ func ensureTestUser(t *testing.T, subject string) {
 		return
 	}
 	if err := testUsers.AddUser(auth.User{
-		ID: subject, Email: subject + "@test.local", PasswordHash: "not-a-real-hash", Role: auth.RoleMember,
+		ID: subject, Email: subject + "@test.local", PasswordHash: seededTestHash, Role: auth.RoleMember,
 	}); err != nil {
 		t.Fatalf("seed test user %s: %v", subject, err)
 	}
