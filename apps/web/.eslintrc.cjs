@@ -23,5 +23,12 @@ module.exports = {
     'no-console': ['warn', { allow: ['warn', 'error'] }],
     eqeqeq: ['error', 'always'],
   },
-  ignorePatterns: ['node_modules/', 'dist/', '.next/', 'coverage/', 'package-lock.json', 'next-env.d.ts'],
+  ignorePatterns: [
+    'node_modules/',
+    'dist/',
+    '.next/',
+    'coverage/',
+    'package-lock.json',
+    'next-env.d.ts',
+  ],
 };
