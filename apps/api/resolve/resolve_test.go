@@ -84,7 +84,7 @@ func mounted(t *testing.T, provider resolve.Provider) (http.Handler, *leads.InMe
 
 	store := leads.NewInMemoryStore()
 	logBuf := &bytes.Buffer{}
-	handler := auth.RequireAuth(testUsers, testSecret)(resolve.NewHandler(store, provider, log.New(logBuf, "", 0)))
+	handler := auth.RequireAuth(testUsers, testSecret)(resolve.NewHandler(store, provider, log.New(logBuf, "", 0), nil))
 
 	return handler, store, logBuf
 }

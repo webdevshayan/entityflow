@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/webdevshayan/entityflow/apps/api/audit"
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/internal/httputil"
 	"github.com/webdevshayan/entityflow/apps/api/internal/llm"
@@ -29,6 +30,7 @@ type resolveHandler struct {
 	logger        *log.Logger
 	suggestions   SuggestionsStore
 	validateModel func(context.Context, string) error
+	auditor       audit.Sink
 }
 
 // withModelValidator pins the free-model gate — the hermetic seam tests drive
@@ -44,13 +46,18 @@ func (h *resolveHandler) withModelValidator(fn func(context.Context, string) err
 // merge/dismiss transitions. Everything must sit behind auth.RequireAuth:
 // the handlers read the verified JWT sub as the tenant. The BYOK key comes
 // from X-LLM-API-Key per request and is never persisted.
-func NewHandler(store leads.Store, provider Provider, logger *log.Logger) http.Handler {
+//
+// The audit seam (issue #64 remainder): a merge DELETES duplicate leads and
+// a dismiss retires the suggestion — both persist decisions, so both append
+// ledger rows. Nil skips recording, matching the CRM convention.
+func NewHandler(store leads.Store, provider Provider, logger *log.Logger, auditor audit.Sink) http.Handler {
 	h := &resolveHandler{
 		store:         store,
 		provider:      provider,
 		logger:        logger,
 		suggestions:   NewInMemorySuggestionsStore(),
 		validateModel: llm.ValidateFreeModel,
+		auditor:       auditor,
 	}
 
 	mux := http.NewServeMux()
@@ -205,6 +212,9 @@ func (h *resolveHandler) pendingSuggestion(w http.ResponseWriter, r *http.Reques
 
 // handleMergeSuggestion applies the dedup: the canonical (first) lead is
 // kept, the cluster's duplicates are deleted, and the suggestion retires.
+// Every deleted duplicate lands in the ledger with its pre-delete snapshot
+// under the resolve.merge.lead_deleted action; the retirement lands as
+// resolve.suggestion.merged (issue #64 remainder).
 func (h *resolveHandler) handleMergeSuggestion(w http.ResponseWriter, r *http.Request) {
 	sug, ok := h.pendingSuggestion(w, r)
 	if !ok {
@@ -213,18 +223,23 @@ func (h *resolveHandler) handleMergeSuggestion(w http.ResponseWriter, r *http.Re
 	tenant := auth.Subject(r.Context())
 
 	for _, ref := range sug.Leads[1:] {
-		_ = h.store.Delete(tenant, ref.ID)
+		before, beforeErr := h.store.Get(tenant, ref.ID)
+		if err := h.store.Delete(tenant, ref.ID); err == nil && beforeErr == nil {
+			audit.RecordMutation(h.auditor, r, "resolve.merge.lead_deleted", "lead", ref.ID, before, nil)
+		}
 	}
 	if err := h.suggestions.SetStatus(tenant, sug.ID, statusMerged); err != nil {
 		httputil.WriteJSON(w, http.StatusConflict, map[string]string{"error": "already_reviewed"})
 		return
 	}
 
+	audit.RecordMutation(h.auditor, r, "resolve.suggestion.merged", "suggestion", sug.ID, nil, sug.payload())
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "merged"})
 }
 
 // handleDismissSuggestion retires the suggestion without touching leads —
-// a pure review decision.
+// a pure review decision. The retirement lands as
+// resolve.suggestion.dismissed (issue #64 remainder).
 func (h *resolveHandler) handleDismissSuggestion(w http.ResponseWriter, r *http.Request) {
 	sug, ok := h.pendingSuggestion(w, r)
 	if !ok {
@@ -237,6 +252,7 @@ func (h *resolveHandler) handleDismissSuggestion(w http.ResponseWriter, r *http.
 		return
 	}
 
+	audit.RecordMutation(h.auditor, r, "resolve.suggestion.dismissed", "suggestion", sug.ID, nil, sug.payload())
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "dismissed"})
 }
 
