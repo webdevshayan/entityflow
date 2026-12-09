@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 
 import { resolveLeads } from '@/lib/ai';
+import { useIsMobile } from '@/components/crm/states';
 import { fetchLeads, type LeadsEnvelope } from '@/lib/leads';
 import { Icon } from '@/components/icons';
 
@@ -30,6 +31,7 @@ const checkboxClass =
  */
 export function LeadsDashboard({ filter = '' }: { filter?: string }) {
   const router = useRouter();
+  const mobile = useIsMobile();
   const [status, setStatus] = useState<DashboardStatus>('loading');
   const [envelope, setEnvelope] = useState<LeadsEnvelope | null>(null);
   const [page, setPage] = useState(1);
@@ -128,59 +130,92 @@ export function LeadsDashboard({ filter = '' }: { filter?: string }) {
       )}
 
       <div className="w-full bg-light-surface border border-light-outline rounded overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left">
-            <caption className="sr-only">Leads for your tenant</caption>
-            <thead>
-              <tr className="border-b border-light-outline bg-light-background">
-                <th scope="col" className="w-12 px-md py-sm">
-                  <input
-                    type="checkbox"
-                    aria-label="Select all leads"
-                    checked={allSelected}
-                    onChange={toggleAll}
-                    className={checkboxClass}
-                  />
-                </th>
-                {['Name', 'Company', 'Email', 'Status'].map((header) => (
-                  <th
-                    key={header}
-                    scope="col"
-                    className="px-md py-sm font-label text-label-md text-light-on-surface-variant"
-                  >
-                    <span>{header}</span>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-light-outline">
-              {rows.map((lead) => (
-                <tr
-                  key={lead.id}
-                  className="hover:bg-light-surface-container transition-colors duration-state-change"
-                >
-                  <td className="px-md py-md">
+        {/*
+         * The table/card switch is matchMedia-driven (useIsMobile), not CSS
+         * display toggles: the DOM carries exactly one copy of the rows at
+         * any width, so screen readers never walk a duplicate list and no
+         * viewport ever lays out a hidden second table.
+         */}
+        {!mobile && (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left">
+              <caption className="sr-only">Leads for your tenant</caption>
+              <thead>
+                <tr className="border-b border-light-outline bg-light-background">
+                  <th scope="col" className="w-12 px-md py-sm">
                     <input
                       type="checkbox"
-                      aria-label={`Select ${lead.name}`}
-                      checked={selected.has(lead.id)}
-                      onChange={() => toggleRow(lead.id)}
+                      aria-label="Select all leads"
+                      checked={allSelected}
+                      onChange={toggleAll}
                       className={checkboxClass}
                     />
-                  </td>
-                  <td className="px-md py-md font-label text-label-lg text-light-on-surface">
-                    {lead.name}
-                  </td>
-                  <td className={rowCell}>{lead.company}</td>
-                  <td className={rowCellMuted}>{lead.email}</td>
-                  <td className="px-md py-md">
-                    <StatusPill status={lead.status} />
-                  </td>
+                  </th>
+                  {['Name', 'Company', 'Email', 'Status'].map((header) => (
+                    <th
+                      key={header}
+                      scope="col"
+                      className="px-md py-sm font-label text-label-md text-light-on-surface-variant"
+                    >
+                      <span>{header}</span>
+                    </th>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-light-outline">
+                {rows.map((lead) => (
+                  <tr
+                    key={lead.id}
+                    className="hover:bg-light-surface-container transition-colors duration-state-change"
+                  >
+                    <td className="px-md py-md">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${lead.name}`}
+                        checked={selected.has(lead.id)}
+                        onChange={() => toggleRow(lead.id)}
+                        className={checkboxClass}
+                      />
+                    </td>
+                    <td className="px-md py-md font-label text-label-lg text-light-on-surface">
+                      {lead.name}
+                    </td>
+                    <td className={rowCell}>{lead.company}</td>
+                    <td className={rowCellMuted}>{lead.email}</td>
+                    <td className="px-md py-md">
+                      <StatusPill status={lead.status} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {mobile && (
+          <div className="flex flex-col divide-y divide-light-outline">
+            {rows.map((lead) => (
+              <div key={lead.id} className="px-md py-md flex items-start gap-sm">
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${lead.name}`}
+                  checked={selected.has(lead.id)}
+                  onChange={() => toggleRow(lead.id)}
+                  className={`mt-xs ${checkboxClass}`}
+                />
+                <div className="flex-1 min-w-0">
+                  <div className="font-label text-label-lg text-light-on-surface">{lead.name}</div>
+                  <div className="font-body text-body-sm text-light-on-surface-variant mt-xs">
+                    {[lead.company, lead.email].filter(Boolean).join(' · ') || 'No details yet'}
+                  </div>
+                  <div className="mt-xs">
+                    <StatusPill status={lead.status} />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
 
         <PaginationFooter
           page={page}

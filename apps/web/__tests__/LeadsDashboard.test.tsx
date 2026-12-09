@@ -6,6 +6,7 @@ import { LeadsDashboard } from '@/components/LeadsDashboard';
 const pushMock = vi.fn();
 
 vi.mock('next/navigation', () => ({
+  usePathname: () => '/leads',
   useRouter: () => ({ push: pushMock, refresh: vi.fn() }),
 }));
 

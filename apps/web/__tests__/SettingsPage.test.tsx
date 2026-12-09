@@ -8,6 +8,7 @@ import { BYOK_STORAGE_KEY } from '@/lib/byok';
 const pushMock = vi.fn();
 
 vi.mock('next/navigation', () => ({
+  usePathname: () => '/leads',
   useRouter: () => ({ push: pushMock, back: vi.fn() }),
 }));
 

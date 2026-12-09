@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import UploadPage from '@/app/leads/upload/page';
 
 vi.mock('next/navigation', () => ({
+  usePathname: () => '/leads',
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
 }));
 

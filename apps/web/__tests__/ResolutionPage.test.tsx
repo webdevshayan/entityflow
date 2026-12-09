@@ -6,6 +6,7 @@ import ResolutionPage from '@/app/leads/resolve/page';
 const pushMock = vi.fn();
 
 vi.mock('next/navigation', () => ({
+  usePathname: () => '/leads',
   useRouter: () => ({ push: pushMock, back: vi.fn() }),
 }));
 

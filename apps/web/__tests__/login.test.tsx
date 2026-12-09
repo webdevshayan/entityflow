@@ -7,6 +7,7 @@ import { clearToken, getToken, setToken } from '../lib/auth';
 const pushMock = vi.fn();
 
 vi.mock('next/navigation', () => ({
+  usePathname: () => '/leads',
   useRouter: () => ({ push: pushMock }),
 }));
 

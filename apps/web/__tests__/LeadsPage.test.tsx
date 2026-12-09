@@ -8,6 +8,7 @@ const pushMock = vi.fn();
 const refreshMock = vi.fn();
 
 vi.mock('next/navigation', () => ({
+  usePathname: () => '/leads',
   useRouter: () => ({ push: pushMock, refresh: refreshMock }),
 }));
 
