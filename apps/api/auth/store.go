@@ -32,10 +32,10 @@ func ValidRole(s string) bool {
 	return ok
 }
 
-// RoleAtLeast reports whether role carries at least min privilege. An
-// unknown role never passes (fail closed).
-func RoleAtLeast(role, min string) bool {
-	return roleRank[role] >= roleRank[min]
+// RoleAtLeast reports whether role carries at least floor privilege or
+// higher. An unknown role never passes (fail closed).
+func RoleAtLeast(role, floor string) bool {
+	return roleRank[role] >= roleRank[floor]
 }
 
 // User is the persisted identity record. PasswordHash is bcrypt only —

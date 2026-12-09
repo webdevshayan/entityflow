@@ -39,12 +39,15 @@ var ErrTenantFull = errors.New("tenant lead limit reached")
 // the handler answers 422 instead of silently restarting the walk.
 var ErrInvalidCursor = errors.New("invalid cursor")
 
-// Cursor aliases over the shared keyset helper (internal/cursor) so both
-// store implementations speak one vocabulary; see docs/api-pagination.md.
+// EncodeCursor serializes one anchor point (created_at, id) into the
+// opaque wire token; see docs/api-pagination.md for the contract.
 func EncodeCursor(createdAt time.Time, id string) string {
 	return cursor.Encode(createdAt, id)
 }
 
+// DecodeCursor parses an opaque wire token back to its anchor point; a
+// malformed token is an error so callers answer 422, never a silent
+// restart of the walk.
 func DecodeCursor(token string) (time.Time, string, error) {
 	return cursor.Decode(token)
 }
@@ -124,10 +127,6 @@ func (s *InMemoryStore) Create(lead Lead) (Lead, error) {
 	return lead, nil
 }
 
-// List returns one page of the tenant's leads, newest first, plus the total
-// count across all pages. Only the requested page is materialized — walking
-// the whole collection per request would be O(total) memory (#24).
-// cursorMaxLimit bounds one keyset page.
 const cursorMaxLimit = 100
 
 // clampCursorLimit bounds a client-supplied page size to [1, cursorMaxLimit].
@@ -198,6 +197,10 @@ func (s *InMemoryStore) ListCursor(tenantID, cursor string, limit int) ([]Lead, 
 	return items, next, total, nil
 }
 
+// List returns one page of the tenant's leads, newest first, plus the total
+// count across all pages. Only the requested page is materialized — walking
+// the whole collection per request would be O(total) memory (#24).
+// cursorMaxLimit bounds one keyset page.
 func (s *InMemoryStore) List(tenantID string, page, limit int) ([]Lead, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -12,7 +12,6 @@ import (
 	"github.com/webdevshayan/entityflow/apps/api/internal/db"
 	"github.com/webdevshayan/entityflow/apps/api/internal/llm"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
-	"github.com/webdevshayan/entityflow/apps/api/teams"
 )
 
 // TestPortFromEnv is table-driven: one row per PORT parsing behavior.
@@ -106,8 +105,8 @@ func TestStoresFromEnvLibSQL(t *testing.T) {
 	if _, ok := leadsStore.(*leads.SQLStore); !ok {
 		t.Fatalf("leads store type = %T, want *leads.SQLStore", leadsStore)
 	}
-	if _, ok := teamsStore.(teams.Store); !ok || teamsStore == nil {
-		t.Fatalf("teams store = %T, want a teams.Store implementation", teamsStore)
+	if teamsStore == nil {
+		t.Fatal("teams store is nil - team persistence must be wired")
 	}
 	if auditStore == nil {
 		t.Fatal("audit store is nil - the mutation ledger must be wired")
