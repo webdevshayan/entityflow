@@ -133,9 +133,11 @@ func filePart(mr *multipart.Reader) (*multipart.Part, error) {
 	}
 }
 
-// importRows validates and stores each row for the tenant. Header failures
-// never reach here, so a rejected upload writes nothing; row-level problems
-// land in the skip report and their neighbors still import.
+// importRows validates every row, then persists the valid ones in one
+// atomic CreateBatch call (issue #39 fold-in). Header failures never reach
+// here, so a rejected upload writes nothing; row-level problems land in
+// the skip report and their neighbors still import; a store-level failure
+// rolls back to zero rows instead of leaving a partial import behind.
 func (h *uploadHandler) importRows(tenant string, header []string, rows []csvRow) (importReport, error) {
 	report := importReport{Skipped: []skip{}}
 	column := map[string]int{}
@@ -144,6 +146,7 @@ func (h *uploadHandler) importRows(tenant string, header []string, rows []csvRow
 	}
 	seen := map[string]bool{}
 
+	valid := make([]leads.Lead, 0, len(rows))
 	for _, row := range rows {
 		if row.err != nil {
 			report.skip(row.line, fmt.Sprintf("unreadable row: %v", row.err))
@@ -175,11 +178,18 @@ func (h *uploadHandler) importRows(tenant string, header []string, rows []csvRow
 		}
 		seen[key] = true
 
-		if _, err := h.store.Create(lead); err != nil {
-			return importReport{}, err
-		}
-		report.Imported++
+		valid = append(valid, lead)
 	}
+
+	if len(valid) == 0 {
+		return report, nil
+	}
+
+	persisted, err := h.store.CreateBatch(valid)
+	if err != nil {
+		return importReport{}, err
+	}
+	report.Imported = len(persisted)
 
 	return report, nil
 }
