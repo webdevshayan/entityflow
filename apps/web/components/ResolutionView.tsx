@@ -13,8 +13,13 @@ import {
   type Suggestion,
 } from '@/lib/resolve';
 
+// min-w-0: these articles are grid children of the split-view tracks, so
+// without it min-width: auto floors every track at the longest unbreakable
+// token (an email address) and the page scrolls sideways (measured 152px at
+// 360px, 266px at 1024px). break-words on the text blocks lets long tokens
+// wrap once the track shrinks.
 const cardClasses =
-  'h-full bg-light-surface border border-light-outline rounded p-lg shadow-[0_1px_2px_rgba(0,0,0,0.04)] flex flex-col gap-md';
+  'h-full min-w-0 bg-light-surface border border-light-outline rounded p-lg shadow-[0_1px_2px_rgba(0,0,0,0.04)] flex flex-col gap-md';
 
 const primaryButton =
   'inline-flex items-center justify-center w-full h-[40px] px-md rounded-sm bg-light-primary text-light-on-primary font-label text-label-lg hover:opacity-90 disabled:opacity-60 transition-opacity duration-state-change';
@@ -208,7 +213,7 @@ export function ResolutionView() {
               {pair?.original.id ?? current.leads[0].id}
             </span>
           </header>
-          <div className="flex flex-col gap-sm">
+          <div className="flex flex-col gap-sm break-words">
             <h2 className="font-headline text-headline-md text-light-on-surface">
               {pair?.original.name || current.leads[0].name}
             </h2>
@@ -270,7 +275,7 @@ export function ResolutionView() {
               {pair?.suggested.id ?? current.leads[1]?.id ?? ''}
             </span>
           </header>
-          <div className="flex flex-col gap-sm">
+          <div className="flex flex-col gap-sm break-words">
             <h2 className="font-headline text-headline-md text-light-on-surface">
               {pair?.suggested.name || current.leads[1]?.name || ''}
             </h2>
@@ -349,15 +354,15 @@ function ConflictingFields({
             key={key}
             className="grid grid-cols-1 md:grid-cols-[200px_1fr_1fr] items-start gap-md px-lg py-md"
           >
-            <div className="flex flex-col gap-xs">
+            <div className="flex min-w-0 flex-col gap-xs break-words">
               <span className={`${columnLabel}`}>Field</span>
               <span className="font-label text-label-lg text-light-on-surface">{label}</span>
             </div>
-            <div className="flex flex-col gap-xs">
+            <div className="flex min-w-0 flex-col gap-xs break-words">
               <span className={columnLabel}>First record — canonical on merge</span>
               <span className="font-body text-body-md text-light-on-surface">{original[key]}</span>
             </div>
-            <div className="flex flex-col gap-xs">
+            <div className="flex min-w-0 flex-col gap-xs break-words">
               <span className={columnLabel}>Suggested match</span>
               <span className="font-body text-body-md text-light-on-surface">{suggested[key]}</span>
             </div>

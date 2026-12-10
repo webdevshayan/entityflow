@@ -17,6 +17,10 @@ const networkError = 'Unable to add the lead — please try again.';
  * POST /api/leads (issue #4 contract) and closes on success — the table
  * refreshes through the caller. Focus is trapped inside the dialog (initial
  * focus lands on the first field, Tab wraps) and Escape still closes.
+ *
+ * Responsive contract (issue #62 deep audit): below 640px the dialog docks
+ * to the bottom edge as a full-bleed sheet — same pattern as the shared
+ * Modal shell — and becomes a centered dialog from 640px up.
  */
 export function AddLeadModal({
   onClose,
@@ -108,14 +112,14 @@ export function AddLeadModal({
   };
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-lg">
+    <div className="fixed inset-0 z-30 flex items-end sm:items-center justify-center sm:p-lg">
       <div aria-hidden="true" className="absolute inset-0 bg-light-primary/50" onClick={onClose} />
       <section
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="Add lead"
-        className="relative z-10 w-full max-w-[400px] bg-light-surface text-light-on-surface border border-light-outline rounded shadow-[0_4px_12px_rgba(0,0,0,0.08)]"
+        className="relative z-10 w-full sm:max-w-[400px] max-h-[85vh] overflow-y-auto bg-light-surface text-light-on-surface border border-light-outline rounded-t sm:rounded shadow-[0_4px_12px_rgba(0,0,0,0.08)]"
       >
         <header className="flex items-center justify-between px-lg py-md border-b border-light-outline">
           <h2 className="font-headline text-headline-md text-light-on-surface">Add Lead</h2>
