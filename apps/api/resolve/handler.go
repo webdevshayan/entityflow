@@ -215,6 +215,16 @@ func (h *resolveHandler) writeProviderError(w http.ResponseWriter, err error, ap
 		})
 		return
 	}
+	var overBudget *OverBudgetError
+	if errors.As(err, &overBudget) {
+		h.logger.Printf("resolve: over budget: %d candidate pairs over the %d limit", overBudget.Candidates, overBudget.Limit)
+		httputil.WriteJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error":      "resolve_budget_exceeded",
+			"limit":      overBudget.Limit,
+			"candidates": overBudget.Candidates,
+		})
+		return
+	}
 	h.logger.Printf("resolve: provider unavailable: %s", redact(err.Error(), apiKey))
 	httputil.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": "provider_unavailable"})
 }
