@@ -41,7 +41,7 @@ func (f *failingStore) Create(lead leads.Lead) (leads.Lead, error) {
 	return f.inner.Create(lead)
 }
 
-func (f *failingStore) CreateBatch(batch []leads.Lead) ([]leads.Lead, error) {
+func (f *failingStore) CreateBatch(_ []leads.Lead) ([]leads.Lead, error) {
 	return nil, errors.New("forced batch store failure")
 }
 
