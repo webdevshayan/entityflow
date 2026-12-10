@@ -96,6 +96,74 @@ func (s *SQLStore) Create(lead Lead) (Lead, error) {
 	return lead, nil
 }
 
+// CreateBatch persists every lead atomically (issue #39 fold-in): one
+// transaction covers the quota re-check and every insert, so a failure
+// anywhere in the batch rolls back to zero rows. Every row must carry the
+// same tenant id; ids and timestamps are minted like Create and the
+// returned slice mirrors the input order.
+func (s *SQLStore) CreateBatch(batch []Lead) ([]Lead, error) {
+	if len(batch) == 0 {
+		return []Lead{}, nil
+	}
+
+	tenant := batch[0].TenantID
+	for _, lead := range batch {
+		if lead.TenantID != tenant {
+			return nil, ErrMixedTenantBatch
+		}
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, s.wrap("begin batch transaction", err)
+	}
+	defer func() {
+		if tx != nil {
+			_ = tx.Rollback()
+		}
+	}()
+
+	var count int
+	if err := tx.QueryRow(
+		"SELECT COUNT(*) FROM leads WHERE tenant_id = ?", tenant,
+	).Scan(&count); err != nil {
+		return nil, s.wrap("count tenant leads", err)
+	}
+	if count+len(batch) > maxLeadsPerTenant {
+		return nil, ErrTenantFull
+	}
+
+	now := time.Now().UTC()
+	persisted := make([]Lead, 0, len(batch))
+	stmt, err := tx.Prepare(
+		"INSERT INTO leads (id, tenant_id, name, company, email, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+	)
+	if err != nil {
+		return nil, s.wrap("prepare batch insert", err)
+	}
+	defer func() { _ = stmt.Close() }()
+
+	for _, lead := range batch {
+		lead.ID = ids.New()
+		lead.CreatedAt = now
+		lead.UpdatedAt = now
+		if _, err := stmt.Exec(
+			lead.ID, lead.TenantID, lead.Name, lead.Company, lead.Email, lead.Notes,
+			formatTime(now), formatTime(now),
+		); err != nil {
+			return nil, s.wrap("insert lead", err)
+		}
+		persisted = append(persisted, lead)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, s.wrap("commit batch", err)
+	}
+	tx = nil
+
+	return persisted, nil
+}
+
 // List returns one page of the tenant's leads, newest first, plus the total
 // count across all pages. The clamps are identical to the in-memory store's
 // so hostile page and limit values behave the same on both implementations.

@@ -26,6 +26,10 @@ type Lead struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// ErrMixedTenantBatch is returned when a CreateBatch carries rows with
+// different tenant ids: the atomic import contract is one tenant per batch.
+var ErrMixedTenantBatch = errors.New("create batch spans multiple tenants")
+
 // ErrNotFound is returned when no lead matches the id for the given tenant.
 // Unknown ids and other tenants' ids return the same error so ids stay
 // non-enumerable.
@@ -82,6 +86,14 @@ type LeadPatch struct {
 // tests and token-less local development use the in-memory one.
 type Store interface {
 	Create(lead Lead) (Lead, error)
+	// CreateBatch persists every lead atomically: either all rows land or
+	// none do (issue #39 fold-in). The CSV import uses it so a store-level
+	// failure mid-import can never leave a partial import behind. Ids and
+	// timestamps are minted server side like Create; the returned slice
+	// mirrors the input order. Every row must carry the same tenant id (the
+	// import is one tenant per request); a batch that would break the
+	// per-tenant quota fails with ErrTenantFull and writes nothing.
+	CreateBatch(batch []Lead) ([]Lead, error)
 	List(tenantID string, page, limit int) (items []Lead, total int, err error)
 
 	// ListCursor is the keyset (created_at DESC, id DESC) variant the
@@ -125,6 +137,42 @@ func (s *InMemoryStore) Create(lead Lead) (Lead, error) {
 	s.byTenant[lead.TenantID] = append(s.byTenant[lead.TenantID], lead)
 
 	return lead, nil
+}
+
+// CreateBatch persists every lead atomically (issue #39 fold-in): the quota
+// check covers the whole batch up front and the append happens under one
+// mutex hold, so a batch that overflows the tenant quota fails with
+// ErrTenantFull and leaves the store untouched. Ids and timestamps are
+// minted like Create; the returned slice mirrors the input order.
+func (s *InMemoryStore) CreateBatch(batch []Lead) ([]Lead, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if len(batch) == 0 {
+		return []Lead{}, nil
+	}
+
+	tenant := batch[0].TenantID
+	for _, lead := range batch {
+		if lead.TenantID != tenant {
+			return nil, ErrMixedTenantBatch
+		}
+	}
+	if len(s.byTenant[tenant])+len(batch) > maxLeadsPerTenant {
+		return nil, ErrTenantFull
+	}
+
+	now := time.Now().UTC()
+	persisted := make([]Lead, 0, len(batch))
+	for _, lead := range batch {
+		lead.ID = ids.New()
+		lead.CreatedAt = now
+		lead.UpdatedAt = now
+		s.byTenant[tenant] = append(s.byTenant[tenant], lead)
+		persisted = append(persisted, lead)
+	}
+
+	return persisted, nil
 }
 
 const cursorMaxLimit = 100
