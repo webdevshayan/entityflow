@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/webdevshayan/entityflow/apps/api/leads"
 )
@@ -26,8 +27,11 @@ type entity struct {
 }
 
 // cluster runs the pipeline: blocking by normalized name, pairwise
-// similarity pre-scoring, LLM adjudication of the surviving pairs, then
-// union into entities. Provider failures abort with the typed error.
+// similarity pre-scoring, LLM adjudication of the surviving pairs under
+// the cost knobs in budget.go (per-block top-K, per-request budget,
+// bounded concurrency, issue #39 fold-in), then union into entities.
+// Provider failures abort with the typed error; an over-budget request
+// fails closed before the first paid call.
 func (h *resolveHandler) cluster(ctx context.Context, apiKey string, group []leads.Lead) ([]entity, error) {
 	parent := make([]int, len(group))
 	for i := range parent {
@@ -41,26 +45,96 @@ func (h *resolveHandler) cluster(ctx context.Context, apiKey string, group []lea
 		blocks[key] = append(blocks[key], i)
 	}
 
+	// Candidate pairs per block: similarity pre-scoring first, then the
+	// per-block top-K cap keeps a hot block from fanning out unbounded
+	// paid adjudications (issue #39 fold-in). Scores sort descending with
+	// a stable tie-break on lead order, so equal scores keep the lowest
+	// index pairs first and the selection stays deterministic.
+	type candidate struct {
+		a, b  int
+		score float64
+	}
+	var candidates []candidate
 	for _, indexes := range blocks {
+		var blockPairs []candidate
 		for a := 0; a < len(indexes); a++ {
 			for b := a + 1; b < len(indexes); b++ {
 				leftIdx, rightIdx := indexes[a], indexes[b]
-				leftKey, rightKey := blockKey(group[leftIdx].Name), blockKey(group[rightIdx].Name)
-				if similarity(leftKey, rightKey) < similarityThreshold {
+				score := similarity(blockKey(group[leftIdx].Name), blockKey(group[rightIdx].Name))
+				if score < similarityThreshold {
 					continue
 				}
-				verdict, err := h.provider.Adjudicate(ctx, apiKey, leadRef(group[leftIdx]), leadRef(group[rightIdx]))
-				if err != nil {
-					return nil, err
-				}
-				if !verdict.Duplicate {
-					continue
-				}
-				root := union(parent, leftIdx, rightIdx)
-				if mergeConfidence[root] == 0 || verdict.Confidence < mergeConfidence[root] {
-					mergeConfidence[root] = verdict.Confidence
-				}
+				blockPairs = append(blockPairs, candidate{a: leftIdx, b: rightIdx, score: score})
 			}
+		}
+		sort.SliceStable(blockPairs, func(i, j int) bool { return blockPairs[i].score > blockPairs[j].score })
+		if len(blockPairs) > MaxPairsPerBlock {
+			blockPairs = blockPairs[:MaxPairsPerBlock]
+		}
+		candidates = append(candidates, blockPairs...)
+	}
+
+	// The per-request budget is the backstop across blocks: over-budget
+	// requests fail closed BEFORE the first paid provider call — never a
+	// partial cluster that silently looks complete (issue #39 fold-in).
+	if len(candidates) > MaxAdjudicationsPerRequest {
+		return nil, &OverBudgetError{Limit: MaxAdjudicationsPerRequest, Candidates: len(candidates)}
+	}
+
+	// Bounded concurrency: a fixed-size worker pool drives the provider
+	// calls; each verdict lands in its own slot, so the union pass below
+	// stays sequential, race-free and order-independent. A worker that
+	// hits an error cancels the shared context so queued jobs drain
+	// without spending, while in-flight calls are allowed to finish.
+	verdicts := make([]Verdict, len(candidates))
+	callErrs := make([]error, len(candidates))
+	workers := MaxConcurrentAdjudications
+	if workers > len(candidates) {
+		workers = len(candidates)
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	callCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range jobs {
+				if callCtx.Err() != nil {
+					continue // drain the queue without spending
+				}
+				verdict, err := h.provider.Adjudicate(callCtx, apiKey, leadRef(group[candidates[i].a]), leadRef(group[candidates[i].b]))
+				if err != nil {
+					callErrs[i] = err
+					cancel()
+					continue
+				}
+				verdicts[i] = verdict
+			}
+		}()
+	}
+	for i := range candidates {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+	for _, err := range callErrs {
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	for i, cand := range candidates {
+		if !verdicts[i].Duplicate {
+			continue
+		}
+		root := union(parent, cand.a, cand.b)
+		if mergeConfidence[root] == 0 || verdicts[i].Confidence < mergeConfidence[root] {
+			mergeConfidence[root] = verdicts[i].Confidence
 		}
 	}
 
