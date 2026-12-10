@@ -100,6 +100,7 @@ func NewMux(
 	)
 	resolveAPI := resolve.NewHandler(leadsStore, provider, log.Default())
 	resolveBudget := resolveLimiterFromEnv()
+	resolveBudgetsFromEnv()
 	mux.Handle("/api/resolve", auth.RequireAuth(store, secret)(tenantLimited(resolveBudget, resolveAPI)))
 	mux.Handle("POST /api/resolve/suggestions/{id}/merge", auth.RequireAuth(store, secret)(tenantLimited(resolveBudget, resolveAPI)))
 	mux.Handle("POST /api/resolve/suggestions/{id}/dismiss", auth.RequireAuth(store, secret)(tenantLimited(resolveBudget, resolveAPI)))
@@ -274,6 +275,27 @@ func uploadLimiterFromEnv() *limiter.Limiter {
 // to paid LLM calls.
 func resolveLimiterFromEnv() *limiter.Limiter {
 	return limiterFromEnv("RESOLVE_RATE_LIMIT", "RESOLVE_RATE_LIMIT_WINDOW", 10)
+}
+
+// resolveBudgetsFromEnv reads the resolve cost knobs from the environment
+// (issue #39 fold-in), mirroring the limiter config style: overrides only,
+// invalid or non-positive values keep the package defaults.
+func resolveBudgetsFromEnv() {
+	if v := os.Getenv("RESOLVE_MAX_PAIRS_PER_BLOCK"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			resolve.MaxPairsPerBlock = n
+		}
+	}
+	if v := os.Getenv("RESOLVE_ADJUDICATION_BUDGET"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			resolve.MaxAdjudicationsPerRequest = n
+		}
+	}
+	if v := os.Getenv("RESOLVE_ADJUDICATION_CONCURRENCY"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			resolve.MaxConcurrentAdjudications = n
+		}
+	}
 }
 
 // chatLimiterFromEnv reads the chat budget from the environment, falling
