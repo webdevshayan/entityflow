@@ -240,4 +240,45 @@ describe('duplicate resolution page (issue #42, closes the #39 UI gap)', () => {
       '/leads',
     );
   });
+
+  it('responsive contract: comparison cards and conflict rows shrink below min-content and long tokens wrap', async () => {
+    // Measured failure on the real page (rendered production build, real
+    // Chromium, long real-shaped records): /leads/resolve scrolled the page
+    // 152px horizontally at 360px and 266px at 1024px. Cause: the split-view
+    // articles and the conflict-row columns are grid children, so their
+    // default min-width: auto floors each track at the longest unbreakable
+    // token (an email address). jsdom cannot evaluate layout, so the class
+    // pair IS the contract, same as the ResponsiveSheets contracts.
+    fetchMock = standardFetch([sugA]);
+
+    render(<ResolutionPage />);
+    await screen.findByText('87% Match');
+    await screen.findByText(/conflicting fields/i);
+
+    // Split view: both cards must be shrinkable grid children...
+    const section = screen.getByLabelText(/record comparison/i);
+    const cards = section.querySelectorAll('article');
+    expect(cards.length).toBe(2);
+    for (const card of cards) {
+      expect(card.className).toContain('min-w-0');
+      // ...and their text block must wrap long tokens (overflow-wrap
+      // inherits to the name, company and email elements inside).
+      const textBlock = card.querySelector('div.flex.flex-col.gap-sm');
+      expect(textBlock).not.toBeNull();
+      expect(textBlock?.className).toContain('break-words');
+    }
+
+    // Conflicting fields: every row's columns must shrink and wrap too.
+    const conflicts = screen.getByLabelText(/conflicting fields/i);
+    const rows = conflicts.querySelectorAll('div.divide-y > div');
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      const cols = row.querySelectorAll(':scope > div');
+      expect(cols.length).toBe(3);
+      for (const col of cols) {
+        expect(col.className).toContain('min-w-0');
+        expect(col.className).toContain('break-words');
+      }
+    }
+  });
 });
