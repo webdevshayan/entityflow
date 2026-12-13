@@ -28,6 +28,7 @@ talks to the API with `Authorization: Bearer <jwt>` from sessionStorage
 | Theme / global styles | `apps/web/app/globals.css`, `apps/web/app/fonts.ts` + `apps/web/app/fonts/`, `apps/web/app/layout.tsx` |
 | API wire contract changes | `apps/api/contract_web_test.go` + `apps/api/rbac_contract_test.go` (cross-side contract pins), matching client fn in `apps/web/lib/` |
 
+| CI Go toolchain pin (govulncheck gate) | `.github/workflows/deploy.yml` (Setup Go step `go-version`; a floating spec resolves from the runner's cached toolchain, so pin the patch: 1.27.5) |
 Gates (both must pass before any PR):
 
 - Frontend: `bash .tools/check-frontend.sh` (eslint + prettier + vitest over apps/web).
