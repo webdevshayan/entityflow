@@ -9,6 +9,7 @@
 // Non-2xx envelopes that fail to parse as JSON (e.g. a proxy's HTML error
 // page) surface the clean chat_failed message instead of a parse crash.
 import { aiHeaders, apiErrorMessage } from './ai';
+import { getLlmModel } from './byok';
 
 export interface ChatTurn {
   role: 'user' | 'assistant';
@@ -23,7 +24,12 @@ export async function streamChat(
   const resp = await fetch('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...aiHeaders() },
-    body: JSON.stringify({ message, history }),
+    body: JSON.stringify({
+      message,
+      history,
+      // Free-model pick rides the body (issue #70); empty pick = backend default.
+      ...(getLlmModel() ? { model: getLlmModel() } : {}),
+    }),
   });
   if (!resp.ok) {
     let body: unknown = null;
