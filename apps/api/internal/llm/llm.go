@@ -28,8 +28,17 @@ const (
 	// DefaultEndpoint is the OpenAI-compatible chat completions endpoint used
 	// when the feature-specific *_LLM_URL env var is unset.
 	DefaultEndpoint = "https://api.openai.com/v1/chat/completions"
-	// DefaultModel is the chat model requested from the gateway.
+	// OpenRouterEndpoint is the OpenAI-compatible chat completions endpoint of
+	// the OpenRouter gateway — the default upstream, because its free tier
+	// serves every model the product promises without a paid plan.
+	OpenRouterEndpoint = "https://openrouter.ai/api/v1/chat/completions"
+	// DefaultModel is the chat model requested from the gateway when the
+	// caller does not pick one (legacy OpenAI-compatible default).
 	DefaultModel = "gpt-4o-mini"
+	// DefaultFreeModel is the chat model requested when the caller sends no
+	// model on an AI route: OpenRouter's free auto-router, which always
+	// resolves to a zero-cost model — the product's free-only stance.
+	DefaultFreeModel = "openrouter/free"
 	// DefaultTimeout bounds one upstream call; a hung provider surfaces as
 	// ErrProviderUnavailable instead of pinning the request.
 	DefaultTimeout = 15 * time.Second
@@ -88,6 +97,14 @@ type Client interface {
 	Complete(ctx context.Context, messages []Message, apiKey string) (string, error)
 }
 
+// ModelClient is the optional upgrade implementations offer when the caller
+// may pick the model per request (free-model selection, issue #70). Handlers
+// type-assert and fall back to Complete when a fake/provider predates it, so
+// existing Client implementations keep compiling unchanged.
+type ModelClient interface {
+	CompleteModel(ctx context.Context, messages []Message, apiKey, model string) (string, error)
+}
+
 // Redact replaces every occurrence of secret in message with [redacted]. An
 // empty secret is a no-op so callers never need a special case.
 func Redact(message, secret string) string {
@@ -116,10 +133,22 @@ func NewHTTPClient(endpoint string, timeout time.Duration) *HTTPClient {
 // apiKey) and returns the assistant reply content. Transport errors,
 // timeouts, 5xx replies and unparsable replies map to ErrProviderUnavailable;
 // provider 401/403 map to ErrKeyRejected with the provider's message (callers
-// redact before printing).
+// redact before printing). The client's DefaultModel is requested.
 func (c *HTTPClient) Complete(ctx context.Context, messages []Message, apiKey string) (string, error) {
+	return c.CompleteModel(ctx, messages, apiKey, "")
+}
+
+// CompleteModel is Complete with an explicit model; an empty model falls back
+// to DefaultModel. This is the seam the free-model selection rides on: the
+// handler validates the caller's choice against the free catalog, then hands
+// it here untouched.
+func (c *HTTPClient) CompleteModel(ctx context.Context, messages []Message, apiKey, model string) (string, error) {
+	if model == "" {
+		model = DefaultModel
+	}
+
 	payload, err := json.Marshal(map[string]any{
-		"model":    DefaultModel,
+		"model":    model,
 		"messages": messages,
 	})
 	if err != nil {
