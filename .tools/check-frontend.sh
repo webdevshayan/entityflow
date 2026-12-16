@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Frontend quality gate for apps/web (issue #46, escalation #45 point 4).
 # Stages:
-#   1. lint   — eslint over apps/web using apps/web/.eslintrc.cjs (root: true)
+#   1. lint   — eslint over apps/web using apps/web/eslint.config.mjs (flat config)
 #   2. format — prettier --check over apps/web using the repo-root .prettierrc
 #   3. tests  — vitest run over apps/web/__tests__ (CI mode, no watch)
 # Contract: exit non-zero on any failure; print one summary line per stage.
@@ -21,7 +21,7 @@ WEB_DIR="apps/web"
 command -v node >/dev/null 2>&1 || fail "node is not installed"
 [ -d "$WEB_DIR/node_modules/.bin" ] || fail "$WEB_DIR/node_modules missing — run: npm ci --prefix $WEB_DIR"
 
-# 1. Lint apps/web. ESLint resolves apps/web/.eslintrc.cjs (root: true) from $WEB_DIR.
+# 1. Lint apps/web. ESLint auto-detects apps/web/eslint.config.mjs (flat config) from $WEB_DIR.
 (cd "$WEB_DIR" && ./node_modules/.bin/eslint .) \
   || fail "eslint reported problems in $WEB_DIR"
 echo "STAGE OK: lint (eslint apps/web)"
