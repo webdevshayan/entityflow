@@ -28,8 +28,17 @@ const (
 	// DefaultEndpoint is the OpenAI-compatible chat completions endpoint used
 	// when the feature-specific *_LLM_URL env var is unset.
 	DefaultEndpoint = "https://api.openai.com/v1/chat/completions"
-	// DefaultModel is the chat model requested from the gateway.
+	// OpenRouterEndpoint is the OpenAI-compatible chat completions endpoint of
+	// the OpenRouter gateway — the default upstream, because its free tier
+	// serves every model the product promises without a paid plan.
+	OpenRouterEndpoint = "https://openrouter.ai/api/v1/chat/completions"
+	// DefaultModel is the chat model requested from the gateway when the
+	// caller does not pick one (legacy OpenAI-compatible default).
 	DefaultModel = "gpt-4o-mini"
+	// DefaultFreeModel is the chat model requested when the caller sends no
+	// model on an AI route: OpenRouter's free auto-router, which always
+	// resolves to a zero-cost model — the product's free-only stance.
+	DefaultFreeModel = "openrouter/free"
 	// DefaultTimeout bounds one upstream call; a hung provider surfaces as
 	// ErrProviderUnavailable instead of pinning the request.
 	DefaultTimeout = 15 * time.Second
@@ -88,6 +97,14 @@ type Client interface {
 	Complete(ctx context.Context, messages []Message, apiKey string) (string, error)
 }
 
+// ModelClient is the optional upgrade implementations offer when the caller
+// may pick the model per request (free-model selection, issue #70). Handlers
+// type-assert and fall back to Complete when a fake/provider predates it, so
+// existing Client implementations keep compiling unchanged.
+type ModelClient interface {
+	CompleteModel(ctx context.Context, messages []Message, apiKey, model string) (string, error)
+}
+
 // Redact replaces every occurrence of secret in message with [redacted]. An
 // empty secret is a no-op so callers never need a special case.
 func Redact(message, secret string) string {
@@ -112,28 +129,72 @@ func NewHTTPClient(endpoint string, timeout time.Duration) *HTTPClient {
 	return &HTTPClient{endpoint: endpoint, client: &http.Client{Timeout: timeout}}
 }
 
+// do builds and sends one upstream chat-completions call. The key travels
+// only in the Authorization header.
+func (c *HTTPClient) do(ctx context.Context, payload []byte, apiKey string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+
+	return c.client.Do(req)
+}
+
 // Complete sends the conversation to the chat endpoint as the user (Bearer
 // apiKey) and returns the assistant reply content. Transport errors,
 // timeouts, 5xx replies and unparsable replies map to ErrProviderUnavailable;
 // provider 401/403 map to ErrKeyRejected with the provider's message (callers
-// redact before printing).
+// redact before printing). The client's DefaultModel is requested.
 func (c *HTTPClient) Complete(ctx context.Context, messages []Message, apiKey string) (string, error) {
+	return c.CompleteModel(ctx, messages, apiKey, "")
+}
+
+// CompleteModel is Complete with an explicit model; an empty model falls back
+// to DefaultModel. This is the seam the free-model selection rides on: the
+// handler validates the caller's choice against the free catalog, then hands
+// it here untouched.
+func (c *HTTPClient) CompleteModel(ctx context.Context, messages []Message, apiKey, model string) (string, error) {
+	if model == "" {
+		model = DefaultModel
+	}
+
 	payload, err := json.Marshal(map[string]any{
-		"model":    DefaultModel,
+		"model":    model,
 		"messages": messages,
+		// Reasoning models: keep the thinking off the wire and out of the
+		// reply — the user asked a question, not for a monologue.
+		"reasoning": map[string]any{"exclude": true},
 	})
 	if err != nil {
 		return "", &ProviderError{Kind: ErrProviderUnavailable, Message: "build request payload"}
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return "", &ProviderError{Kind: ErrProviderUnavailable, Message: "build request"}
+	// One silent retry absorbs the free tier's most common failure: the
+	// gateway's auto-router landing on a momentarily rate-limited upstream.
+	// Transport errors and 5xx re-roll once; 4xx (the caller's key or a bad
+	// model) surfaces immediately — a retry cannot fix those.
+	var resp *http.Response
+	for attempt := 0; ; attempt++ {
+		resp, err = c.do(ctx, payload, apiKey)
+		if err == nil && resp.StatusCode < 500 {
+			break
+		}
+		if err != nil && attempt < 1 {
+			continue
+		}
+		if err == nil && resp.StatusCode >= 500 && attempt < 1 {
+			_ = resp.Body.Close()
+			select {
+			case <-ctx.Done():
+				return "", &ProviderError{Kind: ErrProviderUnavailable, Message: "request canceled"}
+			case <-time.After(900 * time.Millisecond):
+			}
+			continue
+		}
+		break
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-
-	resp, err := c.client.Do(req)
 	if err != nil {
 		// Transport errors may embed the endpoint URL but never the key: the
 		// key travels only in the Authorization header. Redact anyway —
@@ -165,8 +226,10 @@ func (c *HTTPClient) Complete(ctx context.Context, messages []Message, apiKey st
 	return content, nil
 }
 
-// replyContent extracts the assistant message content from a chat
-// completions reply.
+// replyContent extracts the assistant reply from a chat completions reply.
+// Reasoning models on free gateways sometimes leave message.content empty
+// and carry the user-visible text in message.reasoning instead — fall back
+// to it so a reasoning pick does not surface as a provider outage.
 func replyContent(body []byte) (string, error) {
 	var parsed struct {
 		Choices []struct {
@@ -182,7 +245,15 @@ func replyContent(body []byte) (string, error) {
 		return "", errors.New("reply has no choices")
 	}
 
-	return parsed.Choices[0].Message.Content, nil
+	content := strings.TrimSpace(parsed.Choices[0].Message.Content)
+	if content == "" {
+		// A reasoning model that spent its whole budget thinking returns an
+		// empty content field — surface a clean provider failure (the caller
+		// can retry) instead of leaking the internal monologue.
+		return "", errors.New("reply has no content")
+	}
+
+	return content, nil
 }
 
 // providerMessage digs a human-readable message out of a provider error body

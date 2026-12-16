@@ -11,12 +11,13 @@ import { DealsBoard } from '@/components/DealsBoard';
 import { Icon } from '@/components/icons';
 
 /**
- * The deals workspace: the kanban pipeline inside the app shell. Columns
- * scroll horizontally with snap on mobile (see .ef-kanban), and the stage
- * move buttons drive PATCH /api/deals/{id}/stage. An optional ?deal=<id>
- * query (from global search) focuses and scrolls to that card — the view
- * that reads the URL sits inside a Suspense boundary so prerendering can
- * stream it.
+ * The deals workspace: the kanban pipeline inside the app shell. Below 640px
+ * the stage columns stack as full-width cards (issue #62 — no horizontal
+ * scrolling region; see .ef-kanban in globals.css), and the stage move
+ * buttons drive PATCH /api/deals/{id}/stage. An optional ?deal=<id> query
+ * (from global search) focuses and scrolls to that card — the view that
+ * reads the URL sits inside a Suspense boundary so prerendering can stream
+ * it.
  */
 export default function DealsPage() {
   const [query, setQuery] = useState('');
@@ -24,7 +25,7 @@ export default function DealsPage() {
   return (
     <AppShell
       searchSlot={
-        <label className="relative items-center w-full max-w-md hidden sm:flex">
+        <label className="relative flex items-center w-full max-w-md">
           <span className="sr-only">Filter deals</span>
           <Icon
             name="search"

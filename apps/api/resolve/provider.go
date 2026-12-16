@@ -66,6 +66,17 @@ func NewHTTPProvider(baseURL, model string, timeout time.Duration) *HTTPProvider
 	}
 }
 
+// WithModel returns a shallow copy bound to the given model — the per-request
+// seam the free-model selection rides on (issue #70). The receiver is never
+// mutated: the handler shares one provider across concurrent requests, while
+// the http.Client inside stays shared (it is safe for concurrent use).
+func (p *HTTPProvider) WithModel(model string) Provider {
+	cp := *p
+	cp.model = model
+
+	return &cp
+}
+
 // adjudicationVerdict mirrors the JSON the prompt asks the model to answer.
 type adjudicationVerdict struct {
 	Duplicate  bool    `json:"duplicate"`
