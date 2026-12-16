@@ -5,7 +5,7 @@
 // BYOK key (X-LLM-API-Key) while one is saved; either header is simply
 // absent when its credential is missing, so the backend answers
 // 401 invalid_token / byok_key_required rather than leaking anything.
-import { getLlmKey } from './byok';
+import { getLlmKey, getLlmModel } from './byok';
 
 export const JWT_STORAGE_KEY = 'ef_jwt';
 
@@ -35,11 +35,44 @@ export function aiHeaders(): Record<string, string> {
   };
 }
 
+
+// The caller's saved free-model pick ('' when unset — the backend then uses
+// its free-router default, issue #70).
+function modelHeader(): string {
+  return getLlmModel() ?? '';
+}
+
+export interface FreeModel {
+  id: string;
+  name: string;
+  context_length: number;
+}
+
+export interface FreeModelCatalog {
+  models: FreeModel[];
+  default: string;
+}
+
+// GET /api/ai/models — the gateway's free chat models for the selector
+// (issue #70). Auth-protected like every AI route; the BYOK key is not
+// needed to list models, only to spend against them.
+export async function fetchFreeModels(): Promise<FreeModelCatalog> {
+  const resp = await fetch('/api/ai/models', {
+    headers: { ...tenantAuthHeaders() },
+  });
+  const body: unknown = await resp.json();
+  if (!resp.ok) {
+    throw new Error(apiErrorMessage(body, 'models_failed'));
+  }
+
+  return body as FreeModelCatalog;
+}
+
 export async function resolveLeads(leadIds: string[]): Promise<ResolveResponse> {
   const resp = await fetch('/api/resolve', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...aiHeaders() },
-    body: JSON.stringify({ lead_ids: leadIds }),
+    body: JSON.stringify({ lead_ids: leadIds, ...(modelHeader() ? { model: modelHeader() } : {}) }),
   });
   const body: unknown = await resp.json();
   if (!resp.ok) {
