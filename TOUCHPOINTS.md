@@ -29,6 +29,7 @@ talks to the API with `Authorization: Bearer <jwt>` from sessionStorage
 | API wire contract changes | `apps/api/contract_web_test.go` + `apps/api/rbac_contract_test.go` (cross-side contract pins), matching client fn in `apps/web/lib/` |
 
 | CI Go toolchain pin (govulncheck gate) | `.github/workflows/deploy.yml` (Setup Go step `go-version`; a floating spec resolves from the runner's cached toolchain, so pin the patch: 1.27.5) |
+| Lint gate, web (flat config) | `apps/web/eslint.config.mjs` (effective rule set pinned inline, availability-guarded for plugin majors), `eslint.config.mjs` at repo root; the gate runs `bunx eslint .` in `.github/workflows/deploy.yml` and locally via `.tools/check-frontend.sh` |
 Gates (both must pass before any PR):
 
 - Frontend: `bash .tools/check-frontend.sh` (eslint + prettier + vitest over apps/web).
