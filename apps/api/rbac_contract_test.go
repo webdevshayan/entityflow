@@ -18,8 +18,11 @@ import (
 	"github.com/webdevshayan/entityflow/apps/api/agents"
 	"github.com/webdevshayan/entityflow/apps/api/audit"
 	"github.com/webdevshayan/entityflow/apps/api/auth"
-	"github.com/webdevshayan/entityflow/apps/api/crm"
+	"github.com/webdevshayan/entityflow/apps/api/companies"
+	"github.com/webdevshayan/entityflow/apps/api/contacts"
+	"github.com/webdevshayan/entityflow/apps/api/deals"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
+	"github.com/webdevshayan/entityflow/apps/api/tasks"
 	"github.com/webdevshayan/entityflow/apps/api/teams"
 )
 
@@ -44,7 +47,7 @@ func newRBACHarness(t *testing.T) *rbacHarness {
 
 	h := &rbacHarness{
 		t:       t,
-		handler: NewMux(users, leads.NewInMemoryStore(), crm.NewInMemoryStore(), teamsStore, auditStore, stubProvider{}, wiringSecret),
+		handler: NewMux(users, leads.NewInMemoryStore(), companies.NewInMemoryStore(), contacts.NewInMemoryStore(), deals.NewInMemoryStore(), tasks.NewInMemoryStore(), teamsStore, auditStore, stubProvider{}, wiringSecret),
 		users:   users,
 		teams:   teamsStore,
 		audit:   auditStore,

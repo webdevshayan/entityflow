@@ -1,4 +1,4 @@
-package crm_test
+package companies_test
 
 import (
 	"encoding/json"
@@ -9,7 +9,7 @@ import (
 
 	"github.com/webdevshayan/entityflow/apps/api/audit"
 	"github.com/webdevshayan/entityflow/apps/api/auth"
-	"github.com/webdevshayan/entityflow/apps/api/crm"
+	"github.com/webdevshayan/entityflow/apps/api/companies"
 )
 
 // capturingAuditor records every entry the handlers emit so a test can
@@ -41,11 +41,11 @@ func (c *capturingAuditor) snapshot() []audit.Entry {
 // review round 2 minor #3 describes: the mutation succeeds, the before
 // snapshot is unavailable, and the ledger must still speak.
 type brokenGetStore struct {
-	crm.Store
+	companies.Store
 }
 
-func (b *brokenGetStore) GetCompany(_, _ string) (crm.Company, error) {
-	return crm.Company{}, errors.New("snapshot read unavailable")
+func (b *brokenGetStore) Get(_, _ string) (companies.Company, error) {
+	return companies.Company{}, errors.New("snapshot read unavailable")
 }
 
 // TestUpdateAuditRowWhenPreMutationReadFails: a succeeded mutation must
@@ -54,8 +54,8 @@ func (b *brokenGetStore) GetCompany(_, _ string) (crm.Company, error) {
 func TestUpdateAuditRowWhenPreMutationReadFails(t *testing.T) {
 	const subject = "before-missing-user"
 
-	inner := crm.NewInMemoryStore()
-	seeded, err := inner.CreateCompany(crm.Company{TenantID: subject, Name: "Acme"})
+	inner := companies.NewInMemoryStore()
+	seeded, err := inner.Create(companies.Company{TenantID: subject, Name: "Acme"})
 	if err != nil {
 		t.Fatalf("seed company: %v", err)
 	}
@@ -64,8 +64,8 @@ func TestUpdateAuditRowWhenPreMutationReadFails(t *testing.T) {
 	store := &brokenGetStore{Store: inner}
 
 	mux := http.NewServeMux()
-	mux.Handle("/api/companies", auth.RequireAuth(testUsers, testSecret)(crm.NewCompaniesHandler(store, auditor)))
-	mux.Handle("/api/companies/", auth.RequireAuth(testUsers, testSecret)(crm.NewCompaniesHandler(store, auditor)))
+	mux.Handle("/api/companies", auth.RequireAuth(testUsers, testSecret)(companies.NewCompaniesHandler(store, auditor)))
+	mux.Handle("/api/companies/", auth.RequireAuth(testUsers, testSecret)(companies.NewCompaniesHandler(store, auditor)))
 
 	token := signToken(t, subject)
 	rec := doJSON(t, mux, http.MethodPatch, "/api/companies/"+seeded.ID, token, `{"name":"Renamed Co"}`)

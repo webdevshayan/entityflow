@@ -37,8 +37,11 @@ import (
 
 	"github.com/webdevshayan/entityflow/apps/api/audit"
 	"github.com/webdevshayan/entityflow/apps/api/auth"
-	"github.com/webdevshayan/entityflow/apps/api/crm"
+	"github.com/webdevshayan/entityflow/apps/api/companies"
+	"github.com/webdevshayan/entityflow/apps/api/contacts"
+	"github.com/webdevshayan/entityflow/apps/api/deals"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
+	"github.com/webdevshayan/entityflow/apps/api/tasks"
 	"github.com/webdevshayan/entityflow/apps/api/teams"
 )
 
@@ -83,7 +86,7 @@ func newContractHarness(t *testing.T, mockContent string) *contractHarness {
 	h := &contractHarness{
 		t:       t,
 		users:   map[string]auth.User{"tenant-a": userA, "tenant-b": userB},
-		handler: NewMux(users, leads.NewInMemoryStore(), crm.NewInMemoryStore(), teams.NewInMemoryStore(), audit.NewInMemoryStore(), stubProvider{}, wiringSecret),
+		handler: NewMux(users, leads.NewInMemoryStore(), companies.NewInMemoryStore(), contacts.NewInMemoryStore(), deals.NewInMemoryStore(), tasks.NewInMemoryStore(), teams.NewInMemoryStore(), audit.NewInMemoryStore(), stubProvider{}, wiringSecret),
 		token:   "Bearer " + signHS256(t, wiringSecret, userA.ID),
 		byok:    "sk-user-key-123",
 	}

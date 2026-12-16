@@ -14,8 +14,11 @@ import (
 
 	"github.com/webdevshayan/entityflow/apps/api/agents"
 	"github.com/webdevshayan/entityflow/apps/api/auth"
-	"github.com/webdevshayan/entityflow/apps/api/crm"
+	"github.com/webdevshayan/entityflow/apps/api/companies"
+	"github.com/webdevshayan/entityflow/apps/api/contacts"
+	"github.com/webdevshayan/entityflow/apps/api/deals"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
+	"github.com/webdevshayan/entityflow/apps/api/tasks"
 )
 
 const testSecret = "test-signing-secret"
@@ -24,34 +27,43 @@ const testSecret = "test-signing-secret"
 // handler over real stores, with the dispatcher clock pinnable so the
 // stalled-stage timers can be aged deterministically (no sleeps).
 type harness struct {
-	handler    http.Handler
-	crmStore   *crm.InMemoryStore
-	leadStore  *leads.InMemoryStore
-	dispatcher *agents.Dispatcher
-	seedTime   time.Time
+	handler        http.Handler
+	companiesStore *companies.InMemoryStore
+	contactsStore  *contacts.InMemoryStore
+	dealsStore     *deals.InMemoryStore
+	tasksStore     *tasks.InMemoryStore
+	leadStore      *leads.InMemoryStore
+	dispatcher     *agents.Dispatcher
+	seedTime       time.Time
 }
 
 func mounted(t *testing.T) *harness {
 	t.Helper()
 
-	crmStore := crm.NewInMemoryStore()
+	companiesStore := companies.NewInMemoryStore()
+	contactsStore := contacts.NewInMemoryStore()
+	dealsStore := deals.NewInMemoryStore()
+	tasksStore := tasks.NewInMemoryStore()
 	leadStore := leads.NewInMemoryStore()
-	dispatcher := agents.NewDispatcher(crmStore, leadStore)
+	dispatcher := agents.NewDispatcher(companiesStore, contactsStore, dealsStore, tasksStore, leadStore)
 	handler := http.NewServeMux()
 	handler.Handle("/api/agent/run", auth.RequireAuth(testUsers, testSecret)(agents.NewHandler(dispatcher)))
 	handler.Handle("/api/agent/runs", auth.RequireAuth(testUsers, testSecret)(agents.NewHandler(dispatcher)))
 	handler.Handle("/api/agent/runs/", auth.RequireAuth(testUsers, testSecret)(agents.NewHandler(dispatcher)))
 	// The tasks API rides the same mux so the tests can assert the
 	// automation rules created real rows through the public surface.
-	handler.Handle("/api/tasks", auth.RequireAuth(testUsers, testSecret)(crm.NewTasksHandler(crmStore, nil)))
-	handler.Handle("/api/tasks/", auth.RequireAuth(testUsers, testSecret)(crm.NewTasksHandler(crmStore, nil)))
+	handler.Handle("/api/tasks", auth.RequireAuth(testUsers, testSecret)(tasks.NewTasksHandler(tasksStore, nil)))
+	handler.Handle("/api/tasks/", auth.RequireAuth(testUsers, testSecret)(tasks.NewTasksHandler(tasksStore, nil)))
 
 	h := &harness{
-		handler:    handler,
-		crmStore:   crmStore,
-		leadStore:  leadStore,
-		dispatcher: dispatcher,
-		seedTime:   time.Now().UTC().Add(-time.Hour), // seeded rows are already a touch old
+		handler:        handler,
+		companiesStore: companiesStore,
+		contactsStore:  contactsStore,
+		dealsStore:     dealsStore,
+		tasksStore:     tasksStore,
+		leadStore:      leadStore,
+		dispatcher:     dispatcher,
+		seedTime:       time.Now().UTC().Add(-time.Hour), // seeded rows are already a touch old
 	}
 	h.pinClock(0)
 
@@ -127,10 +139,10 @@ func doJSON(t *testing.T, handler http.Handler, method, target, token, body stri
 
 // seedAgingPipeline stores a deal created at seed time, so pinning the
 // clock N days forward ages its stage entry to N days.
-func (h *harness) seedAgingPipeline(t *testing.T, stage crm.DealStage, valueCents int64) crm.Deal {
+func (h *harness) seedAgingPipeline(t *testing.T, stage deals.DealStage, valueCents int64) deals.Deal {
 	t.Helper()
 
-	deal, err := h.crmStore.CreateDeal(crm.Deal{
+	deal, err := h.dealsStore.CreateDeal(deals.Deal{
 		TenantID:   "tenant-a",
 		Name:       "Aging deal",
 		Stage:      stage,
@@ -376,7 +388,7 @@ func TestDealRiskAgentFlagsStalledDeals(t *testing.T) {
 	h := mounted(t)
 	token := signToken(t, "tenant-a")
 
-	deal := h.seedAgingPipeline(t, crm.StageProposal, 100_000)
+	deal := h.seedAgingPipeline(t, deals.StageProposal, 100_000)
 	h.pinClock(12) // proposal stalls at 10 days
 
 	rec := doJSON(t, h.handler, http.MethodPost, "/api/agent/run", token, `{"agent":"deal-risk"}`)
@@ -424,7 +436,7 @@ func TestDealRiskAgentFlagsStalledDeals(t *testing.T) {
 
 	// A fresh deal (clock back at seed time) is not flagged.
 	h2 := mounted(t)
-	if _, err := h2.crmStore.CreateDeal(crm.Deal{TenantID: "tenant-a", Name: "Fresh deal", Stage: crm.StageDiscovery}); err != nil {
+	if _, err := h2.dealsStore.CreateDeal(deals.Deal{TenantID: "tenant-a", Name: "Fresh deal", Stage: deals.StageDiscovery}); err != nil {
 		t.Fatalf("seed deal: %v", err)
 	}
 	token2 := signToken(t, "tenant-a")
@@ -450,7 +462,7 @@ func TestAutoTaskAutomationRule(t *testing.T) {
 	h := mounted(t)
 	token := signToken(t, "tenant-a")
 
-	h.seedAgingPipeline(t, crm.StageNegotiation, 50_000)
+	h.seedAgingPipeline(t, deals.StageNegotiation, 50_000)
 	h.pinClock(9) // negotiation stalls at 7 days
 	if _, err := h.leadStore.Create(leads.Lead{TenantID: "tenant-a", Name: "Ada"}); err != nil {
 		t.Fatalf("seed lead: %v", err)

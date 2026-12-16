@@ -1,7 +1,7 @@
 // automation.go documents and implements the deterministic automation rules
 // the agents evaluate on every run. The rules engine has one rule class:
 //
-//	Deal idle in stage N days -> auto-create a follow-up task
+//      Deal idle in stage N days -> auto-create a follow-up task
 //
 // evaluated by the auto-task agent on each run (trigger dealIdle below) and
 // flagged by the deal-risk agent (risk reason "idle in <stage>"). The stage
@@ -11,21 +11,21 @@
 
 package agents
 
-import "github.com/webdevshayan/entityflow/apps/api/crm"
+import "github.com/webdevshayan/entityflow/apps/api/deals"
 
 // StageIdleDays is the per-stage stall threshold, in days: a deal sitting
 // in a stage longer than this is idle. Won/lost deals never idle — they are
 // terminal.
-var StageIdleDays = map[crm.DealStage]int{
-	crm.StageDiscovery:   21,
-	crm.StageQualified:   14,
-	crm.StageProposal:    10,
-	crm.StageNegotiation: 7,
+var StageIdleDays = map[deals.DealStage]int{
+	deals.StageDiscovery:   21,
+	deals.StageQualified:   14,
+	deals.StageProposal:    10,
+	deals.StageNegotiation: 7,
 }
 
 // IdleThresholdDays returns the stall threshold for a stage; terminal and
 // unknown stages report 0 (never idle).
-func IdleThresholdDays(stage crm.DealStage) int {
+func IdleThresholdDays(stage deals.DealStage) int {
 	if days, ok := StageIdleDays[stage]; ok {
 		return days
 	}

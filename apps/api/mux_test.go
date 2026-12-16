@@ -14,9 +14,12 @@ import (
 
 	"github.com/webdevshayan/entityflow/apps/api/audit"
 	"github.com/webdevshayan/entityflow/apps/api/auth"
-	"github.com/webdevshayan/entityflow/apps/api/crm"
+	"github.com/webdevshayan/entityflow/apps/api/companies"
+	"github.com/webdevshayan/entityflow/apps/api/contacts"
+	"github.com/webdevshayan/entityflow/apps/api/deals"
 	"github.com/webdevshayan/entityflow/apps/api/internal/llm"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
+	"github.com/webdevshayan/entityflow/apps/api/tasks"
 	"github.com/webdevshayan/entityflow/apps/api/teams"
 )
 
@@ -59,7 +62,7 @@ func TestAuthMiddlewareRoutes(t *testing.T) {
 		t.Fatalf("seed user: %v", err)
 	}
 
-	handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), teams.NewInMemoryStore(), audit.NewInMemoryStore(), stubProvider{}, wiringSecret)
+	handler := NewMux(store, leads.NewInMemoryStore(), companies.NewInMemoryStore(), contacts.NewInMemoryStore(), deals.NewInMemoryStore(), tasks.NewInMemoryStore(), teams.NewInMemoryStore(), audit.NewInMemoryStore(), stubProvider{}, wiringSecret)
 
 	tests := []struct {
 		name   string
@@ -188,7 +191,7 @@ func TestExpensiveRoutesRateLimited(t *testing.T) {
 		t.Fatalf("seed user: %v", err)
 	}
 
-	handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), teams.NewInMemoryStore(), audit.NewInMemoryStore(), stubProvider{}, wiringSecret)
+	handler := NewMux(store, leads.NewInMemoryStore(), companies.NewInMemoryStore(), contacts.NewInMemoryStore(), deals.NewInMemoryStore(), tasks.NewInMemoryStore(), teams.NewInMemoryStore(), audit.NewInMemoryStore(), stubProvider{}, wiringSecret)
 	token := "Bearer " + signHS256(t, wiringSecret, user.ID)
 
 	for _, path := range []string{"/api/resolve", "/api/leads/upload"} {
@@ -226,7 +229,7 @@ func TestExpensiveRoutesRateLimited(t *testing.T) {
 func TestCRMAndAgentRoutesWired(t *testing.T) {
 	store := auth.NewInMemoryUserStore()
 	user := seedUserForWiring(t, store)
-	handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), teams.NewInMemoryStore(), audit.NewInMemoryStore(), stubProvider{}, wiringSecret)
+	handler := NewMux(store, leads.NewInMemoryStore(), companies.NewInMemoryStore(), contacts.NewInMemoryStore(), deals.NewInMemoryStore(), tasks.NewInMemoryStore(), teams.NewInMemoryStore(), audit.NewInMemoryStore(), stubProvider{}, wiringSecret)
 	token := "Bearer " + signHS256(t, wiringSecret, user.ID)
 
 	do := func(method, target, body string) *httptest.ResponseRecorder {
@@ -356,7 +359,7 @@ func TestResolveSuggestionTransitionsRateLimited(t *testing.T) {
 				t.Fatalf("seed user: %v", err)
 			}
 
-			handler := NewMux(store, leads.NewInMemoryStore(), crm.NewInMemoryStore(), teams.NewInMemoryStore(), audit.NewInMemoryStore(), stubProvider{}, wiringSecret)
+			handler := NewMux(store, leads.NewInMemoryStore(), companies.NewInMemoryStore(), contacts.NewInMemoryStore(), deals.NewInMemoryStore(), tasks.NewInMemoryStore(), teams.NewInMemoryStore(), audit.NewInMemoryStore(), stubProvider{}, wiringSecret)
 			token := "Bearer " + signHS256(t, wiringSecret, user.ID)
 
 			doPost := func() *httptest.ResponseRecorder {

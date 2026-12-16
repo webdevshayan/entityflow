@@ -19,11 +19,12 @@ package agents
 import (
 	"fmt"
 
-	"github.com/webdevshayan/entityflow/apps/api/crm"
+	"github.com/webdevshayan/entityflow/apps/api/deals"
+	"github.com/webdevshayan/entityflow/apps/api/tasks"
 )
 
 type autoTaskOutput struct {
-	Created   []crm.Task     `json:"created"`
+	Created   []tasks.Task   `json:"created"`
 	Triggers  map[string]int `json:"triggers"`
 	Skipped   int            `json:"skipped_existing"`
 	Evaluated map[string]int `json:"evaluated"`
@@ -31,33 +32,33 @@ type autoTaskOutput struct {
 
 func runAutoTask(d *Dispatcher, tenant, _, _ string) (string, any, float64, error) {
 	out := autoTaskOutput{
-		Created:   []crm.Task{},
+		Created:   []tasks.Task{},
 		Triggers:  map[string]int{"deal_idle": 0, "lead_without_followup": 0, "overdue_followup": 0},
 		Evaluated: map[string]int{"deals": 0, "leads": 0, "tasks": 0},
 	}
 	completeChecks, totalChecks := 0, 0
 
 	// Trigger 1 — the automation rule: idle deals get follow-up tasks.
-	deals, total, err := d.crmStore.ListDeals(tenant, 1, 1000, "")
+	dealsList, total, err := d.dealsStore.List(tenant, 1, 1000, "")
 	if err != nil {
 		return "", nil, 0, err
 	}
-	for page := 2; len(deals) < total; page++ {
-		more, moreTotal, err := d.crmStore.ListDeals(tenant, page, 1000, "")
+	for page := 2; len(dealsList) < total; page++ {
+		more, moreTotal, err := d.dealsStore.List(tenant, page, 1000, "")
 		if err != nil {
 			return "", nil, 0, err
 		}
 		if len(more) == 0 {
 			break
 		}
-		deals = append(deals, more...)
+		dealsList = append(dealsList, more...)
 		if page*1000 >= moreTotal {
 			break
 		}
 	}
 
-	for _, deal := range deals {
-		if deal.Stage == crm.StageWon || deal.Stage == crm.StageLost {
+	for _, deal := range dealsList {
+		if deal.Stage == deals.StageWon || deal.Stage == deals.StageLost {
 			continue
 		}
 		out.Evaluated["deals"]++
@@ -75,20 +76,20 @@ func runAutoTask(d *Dispatcher, tenant, _, _ string) (string, any, float64, erro
 		out.Triggers["deal_idle"]++
 
 		subject := followUpPrefix + deal.Name
-		if d.hasOpenTask(tenant, subject, string(crm.EntityDeal), deal.ID) {
+		if d.hasOpenTask(tenant, subject, string(tasks.EntityDeal), deal.ID) {
 			out.Skipped++
 			continue
 		}
-		task, err := d.crmStore.CreateTask(crm.Task{
+		task, err := d.tasksStore.CreateTask(tasks.Task{
 			TenantID: tenant,
-			Type:     crm.TaskEmail,
+			Type:     tasks.TaskEmail,
 			Subject:  subject,
 			Notes: fmt.Sprintf("Automation rule: deal idle in stage %q for %d day(s) (stall threshold %d).",
 				deal.Stage, idleDays, threshold),
 			DueDate:    d.date(followUpDueInDays),
 			AssignedTo: assignedToAutomation,
-			Status:     crm.TaskOpen,
-			EntityType: crm.EntityDeal,
+			Status:     tasks.TaskOpen,
+			EntityType: tasks.EntityDeal,
 			EntityID:   deal.ID,
 		})
 		if err != nil {
@@ -110,20 +111,20 @@ func runAutoTask(d *Dispatcher, tenant, _, _ string) (string, any, float64, erro
 		}
 		completeChecks++
 
-		if d.hasOpenTask(tenant, "", string(crm.EntityLead), lead.ID) {
+		if d.hasOpenTask(tenant, "", string(tasks.EntityLead), lead.ID) {
 			continue
 		}
 		out.Triggers["lead_without_followup"]++
 
-		task, err := d.crmStore.CreateTask(crm.Task{
+		task, err := d.tasksStore.CreateTask(tasks.Task{
 			TenantID:   tenant,
-			Type:       crm.TaskCall,
+			Type:       tasks.TaskCall,
 			Subject:    introCallPrefix + lead.Name,
 			Notes:      "Automation rule: lead had no open follow-up task.",
 			DueDate:    d.date(introCallDueInDays),
 			AssignedTo: assignedToAutomation,
-			Status:     crm.TaskOpen,
-			EntityType: crm.EntityLead,
+			Status:     tasks.TaskOpen,
+			EntityType: tasks.EntityLead,
 			EntityID:   lead.ID,
 		})
 		if err != nil {
@@ -133,7 +134,7 @@ func runAutoTask(d *Dispatcher, tenant, _, _ string) (string, any, float64, erro
 	}
 
 	// Trigger 3 — overdue open tasks get chased once each.
-	overdue, _, err := d.crmStore.ListTasks(tenant, crm.TaskFilter{Status: crm.TaskOpen})
+	overdue, _, err := d.tasksStore.ListTasks(tenant, tasks.TaskFilter{Status: tasks.TaskOpen})
 	if err != nil {
 		return "", nil, 0, err
 	}
@@ -156,14 +157,14 @@ func runAutoTask(d *Dispatcher, tenant, _, _ string) (string, any, float64, erro
 			out.Skipped++
 			continue
 		}
-		created, err := d.crmStore.CreateTask(crm.Task{
+		created, err := d.tasksStore.CreateTask(tasks.Task{
 			TenantID:   tenant,
-			Type:       crm.TaskEmail,
+			Type:       tasks.TaskEmail,
 			Subject:    chaseSubject,
 			Notes:      fmt.Sprintf("Automation rule: task %q was due %s.", task.Subject, task.DueDate),
 			DueDate:    d.date(chaseDueInDays),
 			AssignedTo: assignedToAutomation,
-			Status:     crm.TaskOpen,
+			Status:     tasks.TaskOpen,
 			EntityType: task.EntityType,
 			EntityID:   task.EntityID,
 		})
