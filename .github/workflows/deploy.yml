@@ -24,7 +24,7 @@ jobs:
         uses: actions/setup-go@v7
         with:
           # Latest stable major: patches are resolved automatically.
-          go-version: "1.27"
+          go-version: "1.27.5"
           cache-dependency-path: apps/api/go.sum
 
       - name: Lint API (golangci-lint)
