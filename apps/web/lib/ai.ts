@@ -35,7 +35,6 @@ export function aiHeaders(): Record<string, string> {
   };
 }
 
-
 // The caller's saved free-model pick ('' when unset — the backend then uses
 // its free-router default, issue #70).
 function modelHeader(): string {

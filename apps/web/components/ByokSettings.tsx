@@ -205,9 +205,7 @@ export function ByokSettings() {
               onChange={(event) => handlePickModel(event.target.value)}
               className="h-[40px] w-full px-md rounded-sm bg-light-surface text-light-on-surface border border-light-outline font-body text-body-md focus:outline-none focus:border-2 focus:border-light-primary transition-colors duration-state-change"
             >
-              <option value="">
-                {defaultModel} (default)
-              </option>
+              <option value="">{defaultModel} (default)</option>
               {models.map((model) => (
                 <option key={model.id} value={model.id}>
                   {model.name} — {Math.round(model.context_length / 1000)}k ctx
@@ -216,7 +214,8 @@ export function ByokSettings() {
             </select>
           )}
           <p className="font-body text-body-sm text-light-on-surface-variant">
-            Free models only — the selector lists zero-cost chat models fetched live from the gateway, and a paid pick is rejected by the backend.
+            Free models only — the selector lists zero-cost chat models fetched live from the
+            gateway, and a paid pick is rejected by the backend.
           </p>
         </div>
       </div>
