@@ -27,8 +27,11 @@ type entity struct {
 
 // cluster runs the pipeline: blocking by normalized name, pairwise
 // similarity pre-scoring, LLM adjudication of the surviving pairs, then
-// union into entities. Provider failures abort with the typed error.
-func (h *resolveHandler) cluster(ctx context.Context, apiKey string, group []leads.Lead) ([]entity, error) {
+// union into entities. Provider failures abort with the typed error. The
+// provider rides in as a parameter (not the handler field) so a per-request
+// free-model override can scope the adjudication calls without mutating the
+// shared handler state.
+func (h *resolveHandler) cluster(ctx context.Context, apiKey string, provider Provider, group []leads.Lead) ([]entity, error) {
 	parent := make([]int, len(group))
 	for i := range parent {
 		parent[i] = i
@@ -49,7 +52,7 @@ func (h *resolveHandler) cluster(ctx context.Context, apiKey string, group []lea
 				if similarity(leftKey, rightKey) < similarityThreshold {
 					continue
 				}
-				verdict, err := h.provider.Adjudicate(ctx, apiKey, leadRef(group[leftIdx]), leadRef(group[rightIdx]))
+				verdict, err := provider.Adjudicate(ctx, apiKey, leadRef(group[leftIdx]), leadRef(group[rightIdx]))
 				if err != nil {
 					return nil, err
 				}

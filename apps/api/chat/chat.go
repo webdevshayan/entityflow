@@ -15,6 +15,7 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -44,12 +45,22 @@ const (
 
 // Handler serves POST /api/chat behind auth.RequireAuth.
 type Handler struct {
-	provider llm.Client
+	provider      llm.Client
+	validateModel func(context.Context, string) error
 }
 
-// NewHandler returns a chat handler backed by the given provider client.
+// NewHandler returns a chat handler backed by the given provider client and
+// the production free-model gate.
 func NewHandler(provider llm.Client) *Handler {
-	return &Handler{provider: provider}
+	return &Handler{provider: provider, validateModel: llm.ValidateFreeModel}
+}
+
+// WithModelValidator pins the free-model gate — the hermetic seam tests drive
+// so the suite never touches the network. Production keeps llm.ValidateFreeModel.
+func (h *Handler) WithModelValidator(fn func(context.Context, string) error) *Handler {
+	h.validateModel = fn
+
+	return h
 }
 
 // historyTurn is one prior exchange sent for conversational context. Only
@@ -65,6 +76,10 @@ type historyTurn struct {
 type chatRequest struct {
 	Message string        `json:"message"`
 	History []historyTurn `json:"history"`
+	// Model is the caller's free-model pick (issue #70). Empty means the
+	// route default (llm.DefaultFreeModel); anything else is validated
+	// against the free catalog before it reaches the provider.
+	Model string `json:"model"`
 }
 
 // errInvalidMessage is the single envelope for every rejected payload:
@@ -73,37 +88,41 @@ type chatRequest struct {
 var errInvalidMessage = errors.New("invalid_message")
 
 // parseChatRequest decodes the chat payload (capped at maxBodyBytes) and
-// validates it, returning the trimmed user message plus the conversation
-// history. Anything malformed or oversized maps to 422 invalid_message —
-// including history with foreign roles, too many turns, or an oversized
-// turn.
-func parseChatRequest(r *http.Request) (string, []llm.Message, error) {
+// validates it, returning the trimmed user message, the conversation history,
+// and the requested model ("" when unset). Anything malformed or oversized
+// maps to 422 invalid_message — including history with foreign roles, too
+// many turns, or an oversized turn. The model is length-checked here and
+// validated against the free catalog by ServeHTTP (a networked check).
+func parseChatRequest(r *http.Request) (string, []llm.Message, string, error) {
 	var req chatRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&req); err != nil {
-		return "", nil, errInvalidMessage
+		return "", nil, "", errInvalidMessage
 	}
 
 	message := strings.TrimSpace(req.Message)
 	if message == "" || len([]rune(message)) > MaxMessageRunes {
-		return "", nil, errInvalidMessage
+		return "", nil, "", errInvalidMessage
 	}
 	if len(req.History) > MaxHistoryTurns {
-		return "", nil, errInvalidMessage
+		return "", nil, "", errInvalidMessage
+	}
+	if len([]rune(req.Model)) > 200 {
+		return "", nil, "", errInvalidMessage
 	}
 
 	messages := make([]llm.Message, 0, len(req.History)+1)
 	for _, turn := range req.History {
 		if turn.Role != llm.RoleUser && turn.Role != llm.RoleAssistant {
-			return "", nil, errInvalidMessage
+			return "", nil, "", errInvalidMessage
 		}
 		if len([]rune(turn.Content)) > maxHistoryTurnRunes {
-			return "", nil, errInvalidMessage
+			return "", nil, "", errInvalidMessage
 		}
 
 		messages = append(messages, llm.Message{Role: turn.Role, Content: turn.Content})
 	}
 
-	return message, messages, nil
+	return message, messages, req.Model, nil
 }
 
 // ServeHTTP validates the BYOK header and the message, forwards the full
@@ -118,14 +137,36 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	message, messages, err := parseChatRequest(r)
+	message, messages, model, err := parseChatRequest(r)
 	if err != nil {
 		httputil.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "invalid_message"})
 		return
 	}
+
+	// Free-only gate (issue #70): a caller-supplied model must be in the
+	// gateway's free catalog before it can reach the provider. The default
+	// (empty pick) is OpenRouter's free auto-router, so the zero-cost stance
+	// holds for callers that never send a model at all.
+	if model == "" {
+		model = llm.DefaultFreeModel
+	}
+	validate := h.validateModel
+	if validate == nil {
+		validate = llm.ValidateFreeModel
+	}
+	if err := validate(r.Context(), model); err != nil {
+		httputil.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "model_not_allowed"})
+		return
+	}
+
 	messages = append(messages, llm.Message{Role: llm.RoleUser, Content: message})
 
-	reply, err := h.provider.Complete(r.Context(), messages, apiKey)
+	var reply string
+	if mc, ok := h.provider.(llm.ModelClient); ok {
+		reply, err = mc.CompleteModel(r.Context(), messages, apiKey, model)
+	} else {
+		reply, err = h.provider.Complete(r.Context(), messages, apiKey)
+	}
 	if err != nil {
 		// Log stays static by design (gosec G706): the provider's message
 		// reaches the key's owner in the redacted response envelope instead,
