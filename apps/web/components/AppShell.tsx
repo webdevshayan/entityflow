@@ -75,8 +75,8 @@ export function AppShell({
   const [globalQuery, setGlobalQuery] = useState('');
   const menuRef = useRef<HTMLDivElement>(null);
 
-  // Close the account menu on outside pointer-down or Escape. The menu is
-  // generic shell chrome — no hardcoded user persona behind it.
+  // Close the account menu on outside pointer-down. The menu is generic shell
+  // chrome — no hardcoded user persona behind it.
   useEffect(() => {
     if (!menuOpen) {
       return;
@@ -86,24 +86,35 @@ export function AppShell({
         setMenuOpen(false);
       }
     };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('touchstart', onPointerDown);
+
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('touchstart', onPointerDown);
+    };
+  }, [menuOpen]);
+
+  // Escape closes whichever overlay is open — the account menu or the mobile
+  // drawer — independently of each other's state. Key events bubble to window
+  // from any focused element, so the window listener catches Escape wherever
+  // focus sits. The drawer's Escape path previously sat inside the menu-gated
+  // effect, so Escape never closed the drawer while the menu was closed
+  // (responsive deep-audit, issue #62).
+  useEffect(() => {
+    if (!menuOpen && !drawerOpen) {
+      return;
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setMenuOpen(false);
         setDrawerOpen(false);
       }
     };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('touchstart', onPointerDown);
-    // Key events bubble to window from any focused element, so the window
-    // listener catches Escape wherever focus sits.
     window.addEventListener('keydown', onKeyDown);
 
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('touchstart', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [menuOpen]);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [menuOpen, drawerOpen]);
 
   // Navigating closes the mobile drawer so content is never buried.
   useEffect(() => {

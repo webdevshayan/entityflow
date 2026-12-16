@@ -10,11 +10,13 @@ export const metadata: Metadata = {
 /**
  * The settings surface (issue #42, `entityflow_api_key_settings`): the
  * Settings modal over the dimmed workspace shell. Reached from the avatar
- * menu or the sidebar's Settings item.
+ * menu or the sidebar's Settings item. Responsive contract (issue #62):
+ * below 640px the dialog docks to the bottom edge as a full-bleed sheet and
+ * centers from 640px up.
  */
 export default function SettingsPage() {
   return (
-    <div className="min-h-screen relative flex items-center justify-center p-lg">
+    <div className="min-h-screen relative flex items-end sm:items-center justify-center sm:p-lg">
       {/* Muted workspace shell behind the overlay, per the design */}
       <div
         aria-hidden="true"

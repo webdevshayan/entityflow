@@ -9,6 +9,12 @@ import { Icon } from '@/components/icons';
  * AddLeadModal introduced — overlay, focus trap (initial focus on the first
  * focusable, Tab wraps at the edges), Escape closes, backdrop click closes —
  * generalized so every record form stacks vertically inside it on mobile.
+ *
+ * Responsive contract (deep-audit, issue #62): below sm the dialog is a
+ * full-bleed bottom sheet — it spans the viewport edge to edge with square
+ * side edges, top corners only, and no overlay padding; from sm up it is the
+ * centered, rounded dialog. The focus trap and Escape/backdrop closing are
+ * identical in both shapes.
  */
 export function Modal({
   title,
@@ -59,13 +65,22 @@ export function Modal({
   }, [onClose]);
 
   return (
-    <div className="fixed inset-0 z-30 flex items-end sm:items-center justify-center bg-black/30 p-md sm:p-xl">
+    <div
+      className="fixed inset-0 z-30 flex items-end sm:items-center justify-center bg-black/30 p-0 sm:p-xl"
+      onClick={(event) => {
+        // Backdrop tap closes; clicks on the dialog itself never reach this
+        // branch because React stops at the currentTarget comparison.
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+    >
       <dialog
         ref={dialogRef}
         aria-modal="true"
         aria-label={title}
         open
-        className="relative w-full max-w-md bg-light-surface border border-light-outline rounded p-lg flex flex-col gap-md shadow-[0_8px_24px_rgba(0,0,0,0.12)] max-h-[85vh] overflow-y-auto"
+        className="relative w-full max-w-md bg-light-surface border-t border-light-outline rounded-t rounded-b-none sm:rounded sm:border-x sm:border-b p-lg flex flex-col gap-md shadow-[0_8px_24px_rgba(0,0,0,0.12)] max-h-[85vh] overflow-y-auto"
       >
         <header className="flex items-center justify-between gap-md">
           <h2 className="font-headline text-headline-md text-light-on-surface">{title}</h2>
