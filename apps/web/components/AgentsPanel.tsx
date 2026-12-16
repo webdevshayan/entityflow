@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   AGENTS,
@@ -24,10 +24,12 @@ import { Icon } from '@/components/icons';
  * The agents workspace. Every agent here is a deterministic server-side rule
  * engine — no external AI calls, no keys — triggered through POST
  * /api/agent/run, with every execution persisted in the run log served by
- * GET /api/agent/runs. The panel renders the agent registry as cards, the
- * newest outputs as a suggestion feed, and the full run history as a table
- * that collapses to stacked cards under 640px (cells self-labeled via
- * data-label).
+ * GET /api/agent/runs. The panel renders the agent registry as cards and the
+ * newest outputs as a suggestion feed. The run log (issue #63) is a day-
+ * grouped timeline with per-agent and free-text filters, a 30-second
+ * background refresh that pauses on hidden tabs and never remounts the
+ * loading skeleton, and dedicated empty states for both the untouched log
+ * and an over-filtered one.
  */
 
 interface EntityOption {
@@ -64,6 +66,61 @@ function asOutput<T>(output: unknown): T | null {
   }
 
   return null;
+}
+
+const AUTO_REFRESH_MS = 30_000;
+
+const refreshedFormat = new Intl.DateTimeFormat('en-US', {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+});
+
+const dayFormat = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+});
+
+const AGENT_FILTER_OPTIONS: Array<{ value: 'all' | AgentName; label: string }> = [
+  { value: 'all', label: 'All agents' },
+  ...AGENTS.map((agent) => ({ value: agent.name, label: agent.title })),
+];
+
+const filterControlClass =
+  'h-[36px] w-full px-sm rounded-sm bg-light-surface text-light-on-surface border border-light-outline font-body text-body-md focus:outline-none focus:border-2 focus:border-light-primary transition-colors duration-state-change';
+
+const secondaryButtonClass =
+  'inline-flex items-center gap-xs h-[36px] px-md rounded-sm border border-light-outline bg-light-surface text-light-on-surface font-label text-label-md transition-colors duration-state-change hover:bg-light-surface-container';
+
+/** Stable per-local-day bucket key for timeline grouping. */
+function dayKey(iso: string): string {
+  const when = new Date(iso);
+
+  return Number.isNaN(when.getTime()) ? iso : when.toDateString();
+}
+
+/** Human label for a timeline day bucket: Today, Yesterday, or the date. */
+function dayLabel(iso: string): string {
+  const when = new Date(iso);
+
+  if (Number.isNaN(when.getTime())) {
+    return iso;
+  }
+
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfThatDay = new Date(when.getFullYear(), when.getMonth(), when.getDate()).getTime();
+  const oneDayMs = 24 * 60 * 60 * 1000;
+
+  if (startOfThatDay === startOfToday) {
+    return 'Today';
+  }
+  if (startOfThatDay === startOfToday - oneDayMs) {
+    return 'Yesterday';
+  }
+
+  return dayFormat.format(when);
 }
 
 /** Renders one run's output as human-readable suggestions, per agent shape. */
@@ -304,6 +361,13 @@ export function AgentsPanel() {
   const [entityType, setEntityType] = useState('lead');
   const [entityId, setEntityId] = useState('');
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [agentFilter, setAgentFilter] = useState<'all' | AgentName>('all');
+  const [query, setQuery] = useState('');
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
+  const refreshingRef = useRef(false);
 
   const load = useCallback(async () => {
     setStatus('loading');
@@ -327,6 +391,7 @@ export function AgentsPanel() {
       ];
       setEntityOptions(options);
       setRuns(runsEnvelope.data);
+      setLastRefreshedAt(new Date());
       setStatus('ready');
     } catch {
       setStatus('error');
@@ -336,6 +401,58 @@ export function AgentsPanel() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  /**
+   * Background refresh (issue #63): re-fetches only the run log, never the
+   * entity options, and never flips the panel back to its loading skeleton.
+   * A failed poll keeps the last loaded runs and raises the quiet notice.
+   */
+  const refreshRuns = useCallback(async () => {
+    if (refreshingRef.current) {
+      return;
+    }
+    refreshingRef.current = true;
+    setRefreshing(true);
+    try {
+      const runsEnvelope = await fetchAgentRuns();
+      setRuns(runsEnvelope.data);
+      setLastRefreshedAt(new Date());
+      setRefreshFailed(false);
+    } catch {
+      setRefreshFailed(true);
+    } finally {
+      refreshingRef.current = false;
+      setRefreshing(false);
+    }
+  }, []);
+
+  // Auto-refresh polls every 30s while the tab is visible; hidden tabs skip
+  // the tick and catch up the moment they become visible again.
+  useEffect(() => {
+    if (!autoRefresh) {
+      return;
+    }
+
+    const tick = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
+      void refreshRuns();
+    };
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void refreshRuns();
+      }
+    };
+
+    const intervalId = window.setInterval(tick, AUTO_REFRESH_MS);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [autoRefresh, refreshRuns]);
 
   const trigger = async (agent: AgentMeta) => {
     setRunningAgent(agent.name);
@@ -369,6 +486,48 @@ export function AgentsPanel() {
 
     return latest;
   }, [runs]);
+
+  const filteredRuns = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+
+    return runs.filter((run) => {
+      if (agentFilter !== 'all' && run.agent !== agentFilter) {
+        return false;
+      }
+      if (!needle) {
+        return true;
+      }
+      const title = AGENTS.find((agent) => agent.name === run.agent)?.title ?? run.agent;
+
+      return (
+        run.input_summary.toLowerCase().includes(needle) || title.toLowerCase().includes(needle)
+      );
+    });
+  }, [runs, agentFilter, query]);
+
+  const timelineGroups = useMemo(() => {
+    const groups: Array<{ key: string; label: string; runs: AgentRun[] }> = [];
+
+    for (const run of filteredRuns) {
+      const key = dayKey(run.created_at);
+      const last = groups[groups.length - 1];
+
+      if (last && last.key === key) {
+        last.runs.push(run);
+      } else {
+        groups.push({ key, label: dayLabel(run.created_at), runs: [run] });
+      }
+    }
+
+    return groups;
+  }, [filteredRuns]);
+
+  const filtersActive = agentFilter !== 'all' || query.trim() !== '';
+
+  const clearFilters = () => {
+    setAgentFilter('all');
+    setQuery('');
+  };
 
   const selectedRun = runs.find((run) => run.id === selectedRunId) ?? null;
 
@@ -455,70 +614,154 @@ export function AgentsPanel() {
       </section>
 
       <section aria-label="Run log" className="flex flex-col gap-md min-w-0">
-        <h2 className="font-headline text-headline-md text-light-on-surface">Run log</h2>
+        <div className="flex items-center justify-between gap-sm flex-wrap">
+          <h2 className="font-headline text-headline-md text-light-on-surface">Run log</h2>
+          <div className="flex items-center gap-sm">
+            <span
+              aria-live="polite"
+              className="font-body text-body-sm text-light-on-surface-variant"
+            >
+              {refreshing
+                ? 'Refreshing…'
+                : lastRefreshedAt
+                  ? `Last refreshed ${refreshedFormat.format(lastRefreshedAt)}`
+                  : ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => setAutoRefresh((value) => !value)}
+              aria-pressed={autoRefresh}
+              aria-label={autoRefresh ? 'Pause auto-refresh' : 'Resume auto-refresh'}
+              className={secondaryButtonClass}
+            >
+              <Icon
+                name="refresh"
+                className={`w-[16px] h-[16px] ${refreshing ? 'animate-spin' : ''}`}
+              />
+              Auto-refresh
+            </button>
+          </div>
+        </div>
         {runs.length === 0 ? (
           <p className="font-body text-body-md text-light-on-surface-variant">
-            Every run is persisted here with its agent, input summary, and confidence.
+            No runs yet — trigger an agent above and every run lands here with its agent, input, and
+            confidence.
           </p>
         ) : (
-          <div className="w-full bg-light-surface border border-light-outline rounded overflow-hidden">
-            <div className="max-h-96 overflow-y-auto">
-              <table className="ef-table-cards w-full border-collapse text-left">
-                <caption className="sr-only">Persisted agent runs, newest first</caption>
-                <thead>
-                  <tr className="border-b border-light-outline bg-light-background">
-                    {['Agent', 'Input', 'Confidence', 'When'].map((header) => (
-                      <th
-                        key={header}
-                        scope="col"
-                        className="px-md py-sm font-label text-label-md text-light-on-surface-variant"
-                      >
-                        <span>{header}</span>
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-light-outline">
-                  {runs.map((run) => (
-                    <tr
-                      key={run.id}
-                      className={`hover:bg-light-surface-container transition-colors duration-state-change cursor-pointer ${
-                        run.id === selectedRunId ? 'bg-light-surface-container' : ''
-                      }`}
-                      onClick={() => setSelectedRunId(run.id)}
-                    >
-                      <td
-                        data-label="Agent"
-                        className="px-md py-md font-label text-label-lg text-light-on-surface"
-                      >
-                        {run.agent}
-                      </td>
-                      <td
-                        data-label="Input"
-                        className="px-md py-md font-body text-body-md text-light-on-surface-variant"
-                      >
-                        <span className="break-words min-w-0 block max-w-[24rem]">
-                          {run.input_summary}
-                        </span>
-                      </td>
-                      <td
-                        data-label="Confidence"
-                        className="px-md py-md font-body text-body-md text-light-on-surface tabular-nums"
-                      >
-                        {formatConfidence(run.confidence)}
-                      </td>
-                      <td
-                        data-label="When"
-                        className="px-md py-md font-body text-body-md text-light-on-surface-variant"
-                      >
-                        {formatWhen(run.created_at)}
-                      </td>
-                    </tr>
+          <>
+            {refreshFailed && (
+              <p role="status" className="font-body text-body-sm text-light-on-surface-variant">
+                Background refresh failed — showing the last loaded runs.
+              </p>
+            )}
+            <div className="flex flex-col sm:flex-row gap-sm sm:items-end">
+              <label className="flex flex-col gap-xs sm:w-[200px]">
+                <span className="font-label text-label-md text-light-on-surface">
+                  Filter by agent
+                </span>
+                <select
+                  value={agentFilter}
+                  onChange={(event) => setAgentFilter(event.target.value as 'all' | AgentName)}
+                  className={filterControlClass}
+                >
+                  {AGENT_FILTER_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
                   ))}
-                </tbody>
-              </table>
+                </select>
+              </label>
+              <label className="flex flex-col gap-xs flex-1 min-w-0">
+                <span className="font-label text-label-md text-light-on-surface">
+                  Search run summaries
+                </span>
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="e.g. scored, Deal Risk"
+                  className={filterControlClass}
+                />
+              </label>
             </div>
-          </div>
+            {filtersActive && (
+              <p className="font-body text-body-sm text-light-on-surface-variant">
+                Showing {filteredRuns.length} of {runs.length} runs
+              </p>
+            )}
+            {filteredRuns.length === 0 ? (
+              <div className="bg-light-surface border border-light-outline rounded p-md flex flex-col items-start gap-sm">
+                <p className="font-body text-body-md text-light-on-surface-variant">
+                  No runs match the current filters.
+                </p>
+                <button type="button" onClick={clearFilters} className={secondaryButtonClass}>
+                  Clear filters
+                </button>
+              </div>
+            ) : (
+              <div className="w-full bg-light-surface border border-light-outline rounded overflow-hidden">
+                <ol className="flex flex-col divide-y divide-light-outline">
+                  {timelineGroups.map((group) => (
+                    <li key={group.key} className="px-md py-sm">
+                      <h3 className="font-label text-label-md text-light-on-surface-variant">
+                        {group.label}
+                      </h3>
+                      <ul className="mt-xs flex flex-col">
+                        {group.runs.map((run) => {
+                          const selected = run.id === selectedRunId;
+
+                          return (
+                            <li key={run.id} className="relative pl-lg py-xs">
+                              <span
+                                aria-hidden
+                                className={`absolute left-0 top-1/2 -translate-y-1/2 w-[10px] h-[10px] rounded-full transition-colors duration-state-change ${
+                                  selected ? 'bg-light-primary' : 'bg-light-outline'
+                                }`}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setSelectedRunId(run.id)}
+                                aria-pressed={selected}
+                                className={`w-full text-left py-xs pr-sm rounded-sm transition-colors duration-state-change ${
+                                  selected
+                                    ? 'bg-light-surface-container'
+                                    : 'hover:bg-light-surface-container'
+                                }`}
+                              >
+                                <span className="flex items-center justify-between gap-sm">
+                                  <span className="font-label text-label-lg text-light-on-surface">
+                                    {AGENTS.find((agent) => agent.name === run.agent)?.title ??
+                                      run.agent}
+                                  </span>
+                                  <span className="flex items-center gap-xs shrink-0">
+                                    <span className="font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                                      {formatWhen(run.created_at)}
+                                    </span>
+                                    <span
+                                      aria-hidden
+                                      className="font-body text-body-sm text-light-on-surface-variant"
+                                    >
+                                      ·
+                                    </span>
+                                    <span className="font-body text-body-sm text-light-on-surface tabular-nums">
+                                      {formatConfidence(run.confidence)}
+                                    </span>
+                                  </span>
+                                </span>
+                                <span className="block font-body text-body-sm text-light-on-surface-variant break-words min-w-0">
+                                  {run.input_summary}
+                                </span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+          </>
         )}
         {selectedRun && (
           <article className="bg-light-surface border border-light-outline rounded p-md flex flex-col gap-sm">
