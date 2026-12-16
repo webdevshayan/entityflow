@@ -73,7 +73,7 @@ func (f *failingStore) total(tenant string) int {
 
 func TestUploadStoreFailureLeavesNothingBehind(t *testing.T) {
 	store := newFailingStore(2) // the second per-row Create fails
-	handler := auth.RequireAuth(testUsers, testSecret)(upload.NewHandler(store))
+	handler := auth.RequireAuth(testUsers, testSecret)(upload.NewHandler(store, nil))
 	token := signToken(t, "tenant-atomic")
 
 	csv := "name,company,email\n" +
