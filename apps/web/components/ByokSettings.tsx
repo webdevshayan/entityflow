@@ -3,7 +3,8 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
-import { clearLlmKey, hasLlmKey, saveLlmKey } from '@/lib/byok';
+import { clearLlmKey, hasLlmKey, saveLlmKey, getLlmModel, saveLlmModel } from '@/lib/byok';
+import { fetchFreeModels, type FreeModel } from '@/lib/ai';
 import { Icon } from '@/components/icons';
 
 // Placeholder for a saved key. Deliberately NOT the key itself — the key
@@ -42,6 +43,48 @@ export function ByokSettings() {
   useEffect(() => {
     setSaved(hasLlmKey());
   }, []);
+
+  // Free-model selector state (issue #70): the catalog arrives from
+  // GET /api/ai/models (free chat models only — the selector cannot offer a
+  // paid option), the pick persists in sessionStorage next to the key and
+  // rides the body of every AI request.
+  const [models, setModels] = useState<FreeModel[]>([]);
+  const [defaultModel, setDefaultModel] = useState('openrouter/free');
+  const [pickedModel, setPickedModel] = useState('');
+  const [modelsFailed, setModelsFailed] = useState(false);
+  // The catalog loads lazily — on the first interaction with the selector,
+  // never on mount: the settings surface keeps its zero-fetch-on-mount
+  // privacy contract (#9/#42), and the public listing costs nothing until
+  // the user actually looks at it.
+  const [modelsLoaded, setModelsLoaded] = useState(false);
+
+  useEffect(() => {
+    setSaved(hasLlmKey());
+    setPickedModel(getLlmModel() ?? '');
+  }, []);
+
+  const loadModels = () => {
+    if (modelsLoaded) {
+      return;
+    }
+    setModelsLoaded(true);
+    fetchFreeModels()
+      .then((catalog) => {
+        setModels(catalog.models);
+        setDefaultModel(catalog.default);
+      })
+      .catch(() => setModelsFailed(true));
+  };
+
+  const handlePickModel = (model: string) => {
+    setPickedModel(model);
+    if (model === '') {
+      // Empty pick = route default: clear the stored override.
+      sessionStorage.removeItem('ef.llm.model');
+      return;
+    }
+    saveLlmModel(model);
+  };
 
   const handleSave = () => {
     if (draft.trim() === '') {
@@ -143,6 +186,38 @@ export function ByokSettings() {
               <span>API key required to use AI features</span>
             </p>
           )}
+        </div>
+
+        <div className="flex flex-col gap-sm border-t border-light-outline pt-md">
+          <label htmlFor="model-select" className="font-label text-label-md text-light-on-surface">
+            AI Model
+          </label>
+          {modelsFailed ? (
+            <p className="font-body text-body-sm text-light-on-surface-variant">
+              Model list unavailable right now — the free default (openrouter/free) is used.
+            </p>
+          ) : (
+            <select
+              id="model-select"
+              value={pickedModel}
+              onFocus={loadModels}
+              onPointerDown={loadModels}
+              onChange={(event) => handlePickModel(event.target.value)}
+              className="h-[40px] w-full px-md rounded-sm bg-light-surface text-light-on-surface border border-light-outline font-body text-body-md focus:outline-none focus:border-2 focus:border-light-primary transition-colors duration-state-change"
+            >
+              <option value="">
+                {defaultModel} (default)
+              </option>
+              {models.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.name} — {Math.round(model.context_length / 1000)}k ctx
+                </option>
+              ))}
+            </select>
+          )}
+          <p className="font-body text-body-sm text-light-on-surface-variant">
+            Free models only — the selector lists zero-cost chat models fetched live from the gateway, and a paid pick is rejected by the backend.
+          </p>
         </div>
       </div>
 

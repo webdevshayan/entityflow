@@ -5,6 +5,7 @@ package resolve
 // clustering pipeline lives in pipeline.go, the key redaction in redact.go.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/internal/httputil"
+	"github.com/webdevshayan/entityflow/apps/api/internal/llm"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
 )
 
@@ -22,10 +24,19 @@ const maxBodyBytes = 1 << 20
 
 // resolveHandler carries the dependencies shared by the resolve endpoints.
 type resolveHandler struct {
-	store       leads.Store
-	provider    Provider
-	logger      *log.Logger
-	suggestions SuggestionsStore
+	store         leads.Store
+	provider      Provider
+	logger        *log.Logger
+	suggestions   SuggestionsStore
+	validateModel func(context.Context, string) error
+}
+
+// withModelValidator pins the free-model gate — the hermetic seam tests drive
+// so the suite never touches the network. Production keeps llm.ValidateFreeModel.
+func (h *resolveHandler) withModelValidator(fn func(context.Context, string) error) *resolveHandler {
+	h.validateModel = fn
+
+	return h
 }
 
 // NewHandler mounts POST /api/resolve plus the suggestions review surface
@@ -35,10 +46,11 @@ type resolveHandler struct {
 // from X-LLM-API-Key per request and is never persisted.
 func NewHandler(store leads.Store, provider Provider, logger *log.Logger) http.Handler {
 	h := &resolveHandler{
-		store:       store,
-		provider:    provider,
-		logger:      logger,
-		suggestions: NewInMemorySuggestionsStore(),
+		store:         store,
+		provider:      provider,
+		logger:        logger,
+		suggestions:   NewInMemorySuggestionsStore(),
+		validateModel: llm.ValidateFreeModel,
 	}
 
 	mux := http.NewServeMux()
@@ -69,10 +81,36 @@ func (h *resolveHandler) handleResolve(w http.ResponseWriter, r *http.Request) {
 
 	var req struct {
 		LeadIDs []string `json:"lead_ids"`
+		// Model is the caller's free-model pick (issue #70); empty keeps the
+		// provider's configured default (openrouter/free in production).
+		Model string `json:"model"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&req); err != nil || len(req.LeadIDs) == 0 {
 		httputil.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "empty_request"})
 		return
+	}
+	if len([]rune(req.Model)) > 200 {
+		httputil.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "empty_request"})
+		return
+	}
+
+	// Free-only gate (issue #70): a caller-supplied model must be in the
+	// gateway's free catalog. The override is applied to a per-request copy
+	// of the provider — the handler shares one provider across concurrent
+	// requests, so the receiver is never mutated.
+	validate := h.validateModel
+	if validate == nil {
+		validate = llm.ValidateFreeModel
+	}
+	provider := h.provider
+	if req.Model != "" {
+		if err := validate(r.Context(), req.Model); err != nil {
+			httputil.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "model_not_allowed"})
+			return
+		}
+		if mo, ok := provider.(interface{ WithModel(string) Provider }); ok {
+			provider = mo.WithModel(req.Model)
+		}
 	}
 
 	tenant := auth.Subject(r.Context())
@@ -94,7 +132,7 @@ func (h *resolveHandler) handleResolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	entities, err := h.cluster(r.Context(), apiKey, seeded)
+	entities, err := h.cluster(r.Context(), apiKey, provider, seeded)
 	if err != nil {
 		h.writeProviderError(w, err, apiKey)
 		return
