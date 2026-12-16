@@ -33,9 +33,11 @@ type resolveHandler struct {
 	auditor       audit.Sink
 }
 
-// withModelValidator pins the free-model gate — the hermetic seam tests drive
+// WithModelValidator pins the free-model gate — the hermetic seam tests drive
 // so the suite never touches the network. Production keeps llm.ValidateFreeModel.
-func (h *resolveHandler) withModelValidator(fn func(context.Context, string) error) *resolveHandler {
+// Exported like chat.Handler.WithModelValidator so the unused linter can see
+// the seam is a deliberate extension point.
+func (h *resolveHandler) WithModelValidator(fn func(context.Context, string) error) *resolveHandler {
 	h.validateModel = fn
 
 	return h
