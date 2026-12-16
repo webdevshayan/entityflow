@@ -1,10 +1,10 @@
-// Free-model catalog for the OpenRouter gateway (issue #70). The product's
-// stance is free-only: every AI route accepts a model the caller picked from
-// this catalog and rejects anything that would spend money. The catalog is
-// the gateway's public /models listing filtered to zero-cost text-in/text-out
-// chat models, cached in-process for ten minutes so the routes stay cheap and
-// a flaky upstream degrades to the ":free" naming convention instead of
-// hard-failing.
+// Package llm holds the free-model catalog for the OpenRouter gateway
+// (issue #70). The product's stance is free-only: every AI route accepts a
+// model the caller picked from this catalog and rejects anything that would
+// spend money. The catalog is the gateway's public /models listing filtered
+// to zero-cost text-in/text-out chat models, cached in-process for ten
+// minutes so the routes stay cheap and a flaky upstream degrades to the
+// ":free" naming convention instead of hard-failing.
 package llm
 
 import (
