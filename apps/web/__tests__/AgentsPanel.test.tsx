@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AgentsPanel } from '@/components/AgentsPanel';
@@ -217,5 +217,228 @@ describe('agents panel — registry, triggers, run log', () => {
     const logRow = await screen.findByText('scored 1 lead(s) from stored data');
     expect(logRow).toBeTruthy();
     expect(screen.getAllByText('60%').length).toBeGreaterThan(0);
+  });
+});
+
+describe('agents panel — run-log timeline, filters, auto-refresh (issue #63)', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  const seededLeadRun = {
+    id: 'run_s1',
+    agent: 'lead-score',
+    input_summary: 'scored 3 lead(s) from stored data',
+    output: { scores: [], summary: { hot: 1, warm: 1, cold: 1, scored: 3 } },
+    confidence: 0.7,
+    created_at: '2026-12-09T10:00:00Z',
+  };
+
+  const seededDealRun = {
+    id: 'run_s2',
+    agent: 'deal-risk',
+    input_summary: 'reviewed 4 open deals for risk',
+    output: { risks: [], summary: { reviewed: 4, at_risk: 1, high: 0 } },
+    confidence: 0.8,
+    created_at: '2026-12-09T11:30:00Z',
+  };
+
+  beforeEach(() => {
+    sessionStorage.clear();
+    sessionStorage.setItem('ef_jwt', 'test-jwt');
+    fetchMock = vi.fn((url: string) => Promise.resolve(jsonResponse(url)));
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  function seedRuns(runs: unknown[]) {
+    fetchMock.mockImplementation((url: string) => {
+      if (String(url).startsWith('/api/agent/runs')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ data: runs, meta: { page: 1, limit: 25, total: runs.length } }),
+        });
+      }
+
+      return Promise.resolve(jsonResponse(url));
+    });
+  }
+
+  const runsCalls = () =>
+    fetchMock.mock.calls.filter(([url]) => String(url).startsWith('/api/agent/runs')).length;
+
+  it('renders the run log as a timeline with agent, input, confidence, and opens the detail on click', async () => {
+    seedRuns([seededLeadRun, seededDealRun]);
+    render(<AgentsPanel />);
+
+    const log = await screen.findByRole('region', { name: /run log/i });
+    await waitFor(() => {
+      expect(within(log).getByText('scored 3 lead(s) from stored data')).toBeTruthy();
+    });
+    expect(within(log).getByText('reviewed 4 open deals for risk')).toBeTruthy();
+    expect(within(log).getAllByText('Lead Score').length).toBeGreaterThan(0);
+    expect(within(log).getAllByText('Deal Risk').length).toBeGreaterThan(0);
+    expect(within(log).getAllByText('70%').length).toBeGreaterThan(0);
+    expect(within(log).getAllByText('80%').length).toBeGreaterThan(0);
+
+    fireEvent.click(within(log).getByRole('button', { name: /reviewed 4 open deals for risk/i }));
+    expect(within(log).getByText(/input: reviewed 4 open deals for risk/i)).toBeTruthy();
+  });
+
+  it('filters the timeline by agent and offers Clear filters on an empty filtered result', async () => {
+    seedRuns([seededLeadRun, seededDealRun]);
+    render(<AgentsPanel />);
+
+    const log = await screen.findByRole('region', { name: /run log/i });
+    await waitFor(() => {
+      expect(within(log).getByText('scored 3 lead(s) from stored data')).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByLabelText('Filter by agent'), {
+      target: { value: 'deal-risk' },
+    });
+    expect(within(log).getByText('reviewed 4 open deals for risk')).toBeTruthy();
+    expect(within(log).queryByText('scored 3 lead(s) from stored data')).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('Filter by agent'), {
+      target: { value: 'next-best-action' },
+    });
+    expect(within(log).getByText(/no runs match the current filters/i)).toBeTruthy();
+
+    fireEvent.click(within(log).getByRole('button', { name: /clear filters/i }));
+    expect(within(log).getByText('scored 3 lead(s) from stored data')).toBeTruthy();
+    expect(within(log).getByText('reviewed 4 open deals for risk')).toBeTruthy();
+  });
+
+  it('filters the timeline by a free-text query over summaries and agent names', async () => {
+    seedRuns([seededLeadRun, seededDealRun]);
+    render(<AgentsPanel />);
+
+    const log = await screen.findByRole('region', { name: /run log/i });
+    await waitFor(() => {
+      expect(within(log).getByText('scored 3 lead(s) from stored data')).toBeTruthy();
+    });
+
+    const search = screen.getByLabelText('Search run summaries');
+    fireEvent.change(search, { target: { value: 'REVIEWED' } });
+    expect(within(log).queryByText('scored 3 lead(s) from stored data')).toBeNull();
+    expect(within(log).getByText('reviewed 4 open deals for risk')).toBeTruthy();
+
+    fireEvent.change(search, { target: { value: 'lead score' } });
+    expect(within(log).getByText('scored 3 lead(s) from stored data')).toBeTruthy();
+    expect(within(log).queryByText('reviewed 4 open deals for risk')).toBeNull();
+
+    fireEvent.change(search, { target: { value: '   ' } });
+    expect(within(log).getByText('reviewed 4 open deals for risk')).toBeTruthy();
+  });
+
+  it('keeps a dedicated empty state when the run log has no entries yet', async () => {
+    render(<AgentsPanel />);
+
+    const log = await screen.findByRole('region', { name: /run log/i });
+    await waitFor(() => {
+      expect(within(log).getByText(/no runs yet/i)).toBeTruthy();
+    });
+    expect(within(log).queryByText(/no runs match the current filters/i)).toBeNull();
+  });
+
+  it('auto-refreshes /api/agent/runs every 30s while visible, without re-fetching entity options, and pauses on demand', async () => {
+    vi.useFakeTimers();
+    seedRuns([seededLeadRun]);
+    render(<AgentsPanel />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    const companyCalls = () =>
+      fetchMock.mock.calls.filter(([url]) => String(url).startsWith('/api/companies')).length;
+    const base = runsCalls();
+    expect(base).toBeGreaterThan(0);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(runsCalls()).toBeGreaterThan(base);
+    expect(companyCalls()).toBe(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pause auto-refresh' }));
+    const after = runsCalls();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000);
+    });
+    expect(runsCalls()).toBe(after);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Resume auto-refresh' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(runsCalls()).toBeGreaterThan(after);
+  });
+
+  it('skips background refresh while the tab is hidden and catches up when it becomes visible again', async () => {
+    vi.useFakeTimers();
+    seedRuns([seededLeadRun]);
+    const originalVisibility = document.visibilityState;
+    const setVisibility = (value: string) =>
+      Object.defineProperty(document, 'visibilityState', {
+        value,
+        configurable: true,
+      });
+
+    try {
+      render(<AgentsPanel />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      const base = runsCalls();
+
+      setVisibility('hidden');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(90_000);
+      });
+      expect(runsCalls()).toBe(base);
+
+      setVisibility('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(runsCalls()).toBeGreaterThan(base);
+    } finally {
+      setVisibility(originalVisibility);
+      vi.useRealTimers();
+    }
+  });
+
+  it('a failed background refresh keeps the last runs, shows a notice, and never remounts the loading skeleton', async () => {
+    vi.useFakeTimers();
+    seedRuns([seededLeadRun]);
+    render(<AgentsPanel />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    const log = screen.getByRole('region', { name: /run log/i });
+    expect(within(log).getByText('scored 3 lead(s) from stored data')).toBeTruthy();
+
+    fetchMock.mockImplementation((url: string) => {
+      if (String(url).startsWith('/api/agent/runs')) {
+        return Promise.reject(new Error('network gone'));
+      }
+
+      return Promise.resolve(jsonResponse(url));
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+
+    expect(within(log).getByText('scored 3 lead(s) from stored data')).toBeTruthy();
+    expect(within(log).getByText(/showing the last loaded runs/i)).toBeTruthy();
+    expect(screen.queryByText(/loading agents/i)).toBeNull();
   });
 });
