@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/webdevshayan/entityflow/apps/api/agents"
+	"github.com/webdevshayan/entityflow/apps/api/aimodels"
 	"github.com/webdevshayan/entityflow/apps/api/audit"
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/chat"
@@ -69,6 +70,12 @@ func NewMux(
 	mux.Handle("/api/chat", auth.RequireAuth(store, secret)(
 		tenantLimited(chatLimiterFromEnv(), chat.NewHandler(chatProvider))))
 
+	// Issue #70: free-model catalog behind GET /api/ai/models — the BYOK
+	// surfaces fetch it to populate their model selector. Not an LLM spend
+	// route (the listing is public gateway data, cached in-process), so it
+	// sits outside the per-tenant budgets like every other read.
+	mux.Handle("GET /api/ai/models", auth.RequireAuth(store, secret)(aimodels.NewHandler()))
+
 	// One composed handler for both the exact path (create/list) and the
 	// {id} subtree (get/patch/delete); the leads mux routes by method.
 	leadsAPI := auth.RequireAuth(store, secret)(leads.NewLeadsHandler(leadsStore))
@@ -94,8 +101,8 @@ func NewMux(
 	// outside it, and every subtree request still passes
 	// auth.RequireAuth (issue #47 contract).
 	provider := resolve.NewHTTPProvider(
-		envOrDefault("LLM_BASE_URL", "https://api.openai.com/v1"),
-		envOrDefault("LLM_MODEL", "gpt-4o-mini"),
+		envOrDefault("LLM_BASE_URL", "https://openrouter.ai/api/v1"),
+		envOrDefault("LLM_MODEL", llm.DefaultFreeModel),
 		15*time.Second,
 	)
 	resolveAPI := resolve.NewHandler(leadsStore, provider, log.Default())
@@ -344,15 +351,17 @@ func portFromEnv(raw string) int {
 	return n
 }
 
-// chatEndpoint returns CHAT_LLM_URL, falling back to the shared OpenAI-
-// compatible default. Only the endpoint URL is infrastructure config — the
-// user's LLM key itself never comes from the environment (BYOK grep-guard).
+// chatEndpoint returns CHAT_LLM_URL, falling back to the OpenRouter gateway —
+// the default upstream since the free-only stance (issue #70), because its
+// free tier serves every AI feature without a paid plan. Only the endpoint
+// URL is infrastructure config — the user's LLM key itself never comes from
+// the environment (BYOK grep-guard).
 func chatEndpoint() string {
 	if endpoint := os.Getenv("CHAT_LLM_URL"); endpoint != "" {
 		return endpoint
 	}
 
-	return llm.DefaultEndpoint
+	return llm.OpenRouterEndpoint
 }
 
 // serverSecret returns JWT_SECRET, or an ephemeral random secret so `go run .`
