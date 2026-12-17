@@ -45,10 +45,6 @@ const (
 	MaxDealValueCents = 1 << 48 // ~281 trillion minor units; guards int64 overflow downstream
 )
 
-// maxDateLen bounds date-field strings (close_date, due_date). Reserved
-// alongside the other caps; the actual date acceptance rule is ValidDate.
-const maxDateLen = 10
-
 // MaxRefIDLen bounds foreign-reference ids (company_id, contact_id,
 // entity_id, lead_id): they are opaque random hex ids, so anything longer
 // is junk.

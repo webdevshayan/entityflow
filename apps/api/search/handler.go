@@ -81,7 +81,7 @@ func (h *searchHandler) handleSearch(w http.ResponseWriter, r *http.Request) {
 					break
 				}
 				if crmhttp.ContainsAny(needle, lead.Name, lead.Company, lead.Email, lead.Notes) {
-					results.Leads = append(results.Leads, SearchHit{
+					results.Leads = append(results.Leads, Hit{
 						ID: lead.ID, Name: lead.Name, Subtitle: lead.Company, Href: "/leads/" + lead.ID,
 					})
 				}
@@ -104,14 +104,14 @@ func (h *searchHandler) handleSearch(w http.ResponseWriter, r *http.Request) {
 // companies, contacts, deals and tasks. Each group is capped at
 // maxSearchPerGroup hits, scanning rows in insertion order under the
 // stores' locks — the pre-split shared SearchCRM's exact semantics.
-func (h *searchHandler) searchCRM(tenantID, query string) SearchResults {
+func (h *searchHandler) searchCRM(tenantID, query string) Results {
 	needle := strings.ToLower(strings.TrimSpace(query))
-	results := SearchResults{
-		Leads:     []SearchHit{},
-		Companies: []SearchHit{},
-		Contacts:  []SearchHit{},
-		Deals:     []SearchHit{},
-		Tasks:     []SearchHit{},
+	results := Results{
+		Leads:     []Hit{},
+		Companies: []Hit{},
+		Contacts:  []Hit{},
+		Deals:     []Hit{},
+		Tasks:     []Hit{},
 	}
 	if needle == "" {
 		return results
@@ -120,28 +120,28 @@ func (h *searchHandler) searchCRM(tenantID, query string) SearchResults {
 	for _, company := range h.deps.Companies.SearchScan(tenantID, func(company companies.Company) bool {
 		return crmhttp.ContainsAny(needle, company.Name, company.Domain, company.Industry)
 	}, maxSearchPerGroup) {
-		results.Companies = append(results.Companies, SearchHit{
+		results.Companies = append(results.Companies, Hit{
 			ID: company.ID, Name: company.Name, Subtitle: company.Domain, Href: "/companies/" + company.ID,
 		})
 	}
 	for _, contact := range h.deps.Contacts.SearchScan(tenantID, func(contact contacts.Contact) bool {
 		return crmhttp.ContainsAny(needle, contact.Name, contact.Email, contact.Title)
 	}, maxSearchPerGroup) {
-		results.Contacts = append(results.Contacts, SearchHit{
+		results.Contacts = append(results.Contacts, Hit{
 			ID: contact.ID, Name: contact.Name, Subtitle: contact.Email, Href: "/contacts/" + contact.ID,
 		})
 	}
 	for _, deal := range h.deps.Deals.SearchScan(tenantID, func(deal deals.Deal) bool {
 		return crmhttp.ContainsAny(needle, deal.Name, string(deal.Stage))
 	}, maxSearchPerGroup) {
-		results.Deals = append(results.Deals, SearchHit{
+		results.Deals = append(results.Deals, Hit{
 			ID: deal.ID, Name: deal.Name, Subtitle: string(deal.Stage), Href: "/deals?deal=" + deal.ID,
 		})
 	}
 	for _, task := range h.deps.Tasks.SearchScan(tenantID, func(task tasks.Task) bool {
 		return crmhttp.ContainsAny(needle, task.Subject, task.Notes, task.AssignedTo)
 	}, maxSearchPerGroup) {
-		results.Tasks = append(results.Tasks, SearchHit{
+		results.Tasks = append(results.Tasks, Hit{
 			ID: task.ID, Name: task.Subject, Subtitle: string(task.Type), Href: "/tasks",
 		})
 	}
