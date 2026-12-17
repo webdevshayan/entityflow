@@ -9,7 +9,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/webdevshayan/entityflow/apps/api/crm"
+	"github.com/webdevshayan/entityflow/apps/api/deals"
+	"github.com/webdevshayan/entityflow/apps/api/tasks"
 )
 
 type suggestedAction struct {
@@ -37,14 +38,14 @@ func runNextBestAction(d *Dispatcher, tenant, entityType, entityID string) (stri
 		return "", nil, 0, ErrEntityRequired
 	}
 
-	switch crm.EntityType(entityType) {
-	case crm.EntityLead:
+	switch tasks.EntityType(entityType) {
+	case tasks.EntityLead:
 		return nextForLead(d, tenant, entityID)
-	case crm.EntityDeal:
+	case tasks.EntityDeal:
 		return nextForDeal(d, tenant, entityID)
-	case crm.EntityContact:
+	case tasks.EntityContact:
 		return nextForContact(d, tenant, entityID)
-	case crm.EntityCompany:
+	case tasks.EntityCompany:
 		return nextForCompany(d, tenant, entityID)
 	}
 
@@ -61,7 +62,7 @@ func nextForLead(d *Dispatcher, tenant, entityID string) (string, any, float64, 
 	matched := 0
 	idleDays := d.daysSince(orFreshness(lead.UpdatedAt, lead.CreatedAt))
 
-	if !d.hasOpenTask(tenant, "", string(crm.EntityLead), lead.ID) {
+	if !d.hasOpenTask(tenant, "", string(tasks.EntityLead), lead.ID) {
 		matched++
 		actions = append(actions, suggestedAction{
 			Action:    "schedule_intro_call",
@@ -94,11 +95,11 @@ func nextForLead(d *Dispatcher, tenant, entityID string) (string, any, float64, 
 		})
 	}
 
-	return d.summarize(crm.EntityLead, "next action for lead", entityID, actions, matched, leadRules)
+	return d.summarize(tasks.EntityLead, "next action for lead", entityID, actions, matched, leadRules)
 }
 
 func nextForDeal(d *Dispatcher, tenant, entityID string) (string, any, float64, error) {
-	deal, err := d.crmStore.GetDeal(tenant, entityID)
+	deal, err := d.dealsStore.Get(tenant, entityID)
 	if err != nil {
 		return "", nil, 0, ErrEntityNotFound
 	}
@@ -107,7 +108,7 @@ func nextForDeal(d *Dispatcher, tenant, entityID string) (string, any, float64, 
 	matched := 0
 	idleDays := d.daysSince(deal.StageEnteredAt)
 	threshold := IdleThresholdDays(deal.Stage)
-	terminal := deal.Stage == crm.StageWon || deal.Stage == crm.StageLost
+	terminal := deal.Stage == deals.StageWon || deal.Stage == deals.StageLost
 
 	if !terminal && threshold > 0 && idleDays >= threshold {
 		matched++
@@ -117,7 +118,7 @@ func nextForDeal(d *Dispatcher, tenant, entityID string) (string, any, float64, 
 			Priority:  1,
 		})
 	}
-	if !d.hasOpenTask(tenant, "", string(crm.EntityDeal), deal.ID) {
+	if !d.hasOpenTask(tenant, "", string(tasks.EntityDeal), deal.ID) {
 		matched++
 		actions = append(actions, suggestedAction{
 			Action:    "create_next_step_task",
@@ -142,11 +143,11 @@ func nextForDeal(d *Dispatcher, tenant, entityID string) (string, any, float64, 
 		})
 	}
 
-	return d.summarize(crm.EntityDeal, "next action for deal", entityID, actions, matched, dealRules)
+	return d.summarize(tasks.EntityDeal, "next action for deal", entityID, actions, matched, dealRules)
 }
 
 func nextForContact(d *Dispatcher, tenant, entityID string) (string, any, float64, error) {
-	contact, err := d.crmStore.GetContact(tenant, entityID)
+	contact, err := d.contactsStore.Get(tenant, entityID)
 	if err != nil {
 		return "", nil, 0, ErrEntityNotFound
 	}
@@ -170,7 +171,7 @@ func nextForContact(d *Dispatcher, tenant, entityID string) (string, any, float6
 			Priority:  2,
 		})
 	}
-	if !d.hasOpenTask(tenant, "", string(crm.EntityContact), contact.ID) {
+	if !d.hasOpenTask(tenant, "", string(tasks.EntityContact), contact.ID) {
 		matched++
 		actions = append(actions, suggestedAction{
 			Action:    "schedule_checkin_call",
@@ -179,11 +180,11 @@ func nextForContact(d *Dispatcher, tenant, entityID string) (string, any, float6
 		})
 	}
 
-	return d.summarize(crm.EntityContact, "next action for contact", entityID, actions, matched, contactRules)
+	return d.summarize(tasks.EntityContact, "next action for contact", entityID, actions, matched, contactRules)
 }
 
 func nextForCompany(d *Dispatcher, tenant, entityID string) (string, any, float64, error) {
-	company, err := d.crmStore.GetCompany(tenant, entityID)
+	company, err := d.companiesStore.Get(tenant, entityID)
 	if err != nil {
 		return "", nil, 0, ErrEntityNotFound
 	}
@@ -191,7 +192,7 @@ func nextForCompany(d *Dispatcher, tenant, entityID string) (string, any, float6
 	actions := []suggestedAction{}
 	matched := 0
 
-	contacts, _, err := d.crmStore.ListContacts(tenant, 1, 1000, company.ID)
+	contacts, _, err := d.contactsStore.List(tenant, 1, 1000, company.ID)
 	if err != nil {
 		return "", nil, 0, err
 	}
@@ -203,12 +204,12 @@ func nextForCompany(d *Dispatcher, tenant, entityID string) (string, any, float6
 			Priority:  1,
 		})
 	}
-	deals, _, err := d.crmStore.ListDeals(tenant, 1, 1000, "")
+	dealsList, _, err := d.dealsStore.List(tenant, 1, 1000, "")
 	if err != nil {
 		return "", nil, 0, err
 	}
 	dealTotal := 0
-	for _, deal := range deals {
+	for _, deal := range dealsList {
 		if deal.CompanyID == company.ID {
 			dealTotal++
 		}
@@ -221,7 +222,7 @@ func nextForCompany(d *Dispatcher, tenant, entityID string) (string, any, float6
 			Priority:  2,
 		})
 	}
-	if !d.hasOpenTask(tenant, "", string(crm.EntityCompany), company.ID) {
+	if !d.hasOpenTask(tenant, "", string(tasks.EntityCompany), company.ID) {
 		matched++
 		actions = append(actions, suggestedAction{
 			Action:    "plan_outreach",
@@ -230,14 +231,14 @@ func nextForCompany(d *Dispatcher, tenant, entityID string) (string, any, float6
 		})
 	}
 
-	return d.summarize(crm.EntityCompany, "next action for company", entityID, actions, matched, companyRules)
+	return d.summarize(tasks.EntityCompany, "next action for company", entityID, actions, matched, companyRules)
 }
 
 // summarize folds the rule matches into the run's summary, output, and a
 // confidence computed from how many rules had something to say (the
 // fallback counts as one matched rule so a quiet entity still gets an
 // actionable suggestion).
-func (d *Dispatcher) summarize(entityType crm.EntityType, prefix, entityID string, actions []suggestedAction, matched, totalRules int) (string, any, float64, error) {
+func (d *Dispatcher) summarize(entityType tasks.EntityType, prefix, entityID string, actions []suggestedAction, matched, totalRules int) (string, any, float64, error) {
 	if len(actions) == 0 {
 		actions = append(actions, suggestedAction{
 			Action:    "log_routine_checkin",

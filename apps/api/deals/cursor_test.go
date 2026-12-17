@@ -1,19 +1,23 @@
-package crm
+package deals
 
-// Keyset (cursor) pagination contracts for the deals and tasks/activities
-// listings — issue #64: offset pagination breaks under concurrent inserts;
-// the cursor mode anchors on (created_at DESC, id DESC) and stays stable.
+// Keyset (cursor) pagination contracts for the deals listing — issue #64:
+// offset pagination breaks under concurrent inserts; the cursor mode
+// anchors on (created_at DESC, id DESC) and stays stable. The wire token
+// is the shared internal/cursor format (opaque base64url of the anchor
+// pair); these tests pin that contract from the consumer side.
 
 import (
 	"testing"
 	"time"
+
+	keyset "github.com/webdevshayan/entityflow/apps/api/internal/cursor"
 )
 
 func TestCursorRoundTrip(t *testing.T) {
 	ts := time.Date(2026, 12, 9, 15, 4, 5, 123456789, time.UTC)
-	encoded := EncodeCursor(ts, "abc123")
+	encoded := keyset.Encode(ts, "abc123")
 
-	gotTS, gotID, err := DecodeCursor(encoded)
+	gotTS, gotID, err := keyset.Decode(encoded)
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -24,7 +28,7 @@ func TestCursorRoundTrip(t *testing.T) {
 
 func TestCursorRejectsGarbage(t *testing.T) {
 	for _, bad := range []string{"", "not-a-cursor", "!!!!", "eyJPTSI6MX0"} {
-		if _, _, err := DecodeCursor(bad); err == nil {
+		if _, _, err := keyset.Decode(bad); err == nil {
 			t.Errorf("cursor %q decoded without error, want failure", bad)
 		}
 	}
@@ -156,47 +160,5 @@ func TestListDealsCursorClampsLimit(t *testing.T) {
 	items, _, _, err := s.ListDealsCursor(tenant, "", "", 1000)
 	if err != nil || len(items) != 5 {
 		t.Fatalf("limit=1000: len=%d err=%v, want clamp to maxLimit and all rows", len(items), err)
-	}
-}
-
-func TestListTasksCursorWithEntityFilter(t *testing.T) {
-	s := NewInMemoryStore()
-	const tenant = "t1"
-
-	for i := 0; i < 3; i++ {
-		if _, err := s.CreateTask(Task{
-			TenantID:   tenant,
-			Type:       TaskCall,
-			Subject:    "Call " + string(rune('1'+i)),
-			Status:     TaskOpen,
-			EntityType: EntityLead,
-			EntityID:   "lead-1",
-		}); err != nil {
-			t.Fatalf("seed task %d: %v", i, err)
-		}
-	}
-	if _, err := s.CreateTask(Task{TenantID: tenant, Type: TaskNote, Subject: "Unlinked", Status: TaskOpen}); err != nil {
-		t.Fatalf("seed unlinked task: %v", err)
-	}
-
-	filter := TaskFilter{EntityType: string(EntityLead), EntityID: "lead-1"}
-	seen := 0
-	cursor := ""
-	for {
-		items, next, total, err := s.ListTasksCursor(tenant, filter, cursor, 2)
-		if err != nil {
-			t.Fatalf("feed page: %v", err)
-		}
-		if total != 3 {
-			t.Fatalf("filtered total = %d, want 3", total)
-		}
-		seen += len(items)
-		if next == "" {
-			break
-		}
-		cursor = next
-	}
-	if seen != 3 {
-		t.Fatalf("feed walked %d rows, want 3", seen)
 	}
 }

@@ -19,7 +19,9 @@ import (
 	"github.com/webdevshayan/entityflow/apps/api/audit"
 	"github.com/webdevshayan/entityflow/apps/api/auth"
 	"github.com/webdevshayan/entityflow/apps/api/chat"
-	"github.com/webdevshayan/entityflow/apps/api/crm"
+	"github.com/webdevshayan/entityflow/apps/api/companies"
+	"github.com/webdevshayan/entityflow/apps/api/contacts"
+	"github.com/webdevshayan/entityflow/apps/api/deals"
 	"github.com/webdevshayan/entityflow/apps/api/internal/db"
 	"github.com/webdevshayan/entityflow/apps/api/internal/httputil"
 	"github.com/webdevshayan/entityflow/apps/api/internal/limiter"
@@ -27,6 +29,8 @@ import (
 	"github.com/webdevshayan/entityflow/apps/api/leads"
 	"github.com/webdevshayan/entityflow/apps/api/leads/upload"
 	"github.com/webdevshayan/entityflow/apps/api/resolve"
+	"github.com/webdevshayan/entityflow/apps/api/search"
+	"github.com/webdevshayan/entityflow/apps/api/tasks"
 	"github.com/webdevshayan/entityflow/apps/api/teams"
 )
 
@@ -39,7 +43,10 @@ import (
 func NewMux(
 	store auth.UserStore,
 	leadsStore leads.Store,
-	crmStore *crm.InMemoryStore,
+	companiesStore *companies.InMemoryStore,
+	contactsStore *contacts.InMemoryStore,
+	dealsStore *deals.InMemoryStore,
+	tasksStore *tasks.InMemoryStore,
 	teamsStore teams.Store,
 	auditStore audit.Store,
 	chatProvider llm.Client,
@@ -119,22 +126,29 @@ func NewMux(
 	mux.Handle("/api/resolve/", auth.RequireAuth(store, secret)(resolveAPI))
 
 	// CRM core: companies, contacts, deals (with the stage-move API) and
-	// tasks/activities (with the per-entity activity feed), all sharing
-	// one tenant-scoped store over the leads data model. The auditor wires
+	// tasks/activities (with the per-entity activity feed) — one per-tenant
+	// in-memory store per entity family behind its own Store interface, split
+	// out of the former shared crm package (issue #71). The auditor wires
 	// issue #64's mutation ledger into every CRM mutation handler.
-	companiesAPI := auth.RequireAuth(store, secret)(crm.NewCompaniesHandler(crmStore, auditor))
+	companiesAPI := auth.RequireAuth(store, secret)(companies.NewCompaniesHandler(companiesStore, auditor))
 	mux.Handle("/api/companies", companiesAPI)
 	mux.Handle("/api/companies/", companiesAPI)
-	contactsAPI := auth.RequireAuth(store, secret)(crm.NewContactsHandler(crmStore, auditor))
+	contactsAPI := auth.RequireAuth(store, secret)(contacts.NewContactsHandler(contactsStore, auditor))
 	mux.Handle("/api/contacts", contactsAPI)
 	mux.Handle("/api/contacts/", contactsAPI)
-	dealsAPI := auth.RequireAuth(store, secret)(crm.NewDealsHandler(crmStore, auditor))
+	dealsAPI := auth.RequireAuth(store, secret)(deals.NewDealsHandler(dealsStore, auditor))
 	mux.Handle("/api/deals", dealsAPI)
 	mux.Handle("/api/deals/", dealsAPI)
-	tasksAPI := auth.RequireAuth(store, secret)(crm.NewTasksHandler(crmStore, auditor))
+	tasksAPI := auth.RequireAuth(store, secret)(tasks.NewTasksHandler(tasksStore, auditor))
 	mux.Handle("/api/tasks", tasksAPI)
 	mux.Handle("/api/tasks/", tasksAPI)
-	mux.Handle("/api/search", auth.RequireAuth(store, secret)(crm.NewSearchHandler(crmStore, leadsStore)))
+	mux.Handle("/api/search", auth.RequireAuth(store, secret)(search.NewSearchHandler(search.Deps{
+		Leads:     leadsStore,
+		Companies: companiesStore,
+		Contacts:  contactsStore,
+		Deals:     dealsStore,
+		Tasks:     tasksStore,
+	})))
 
 	// Deterministic server-side agents (no external AI calls, no keys):
 	// the dispatcher shares the CRM and leads stores and keeps the run log
@@ -145,7 +159,7 @@ func NewMux(
 	// the reads (GET /api/agent/runs, GET /api/agent/runs/{id}) stay
 	// outside it. The exact-method pattern wins over the subtree, so only
 	// the run endpoint spends budget.
-	dispatcher := agents.NewDispatcher(crmStore, leadsStore).WithAudit(auditStore)
+	dispatcher := agents.NewDispatcher(companiesStore, contactsStore, dealsStore, tasksStore, leadsStore).WithAudit(auditStore)
 	agentsAPI := agents.NewHandler(dispatcher)
 	mux.Handle("POST /api/agent/run", auth.RequireAuth(store, secret)(tenantLimited(agentRunLimiterFromEnv(), agentsAPI)))
 	mux.Handle("/api/agent/", auth.RequireAuth(store, secret)(agentsAPI))
@@ -184,22 +198,23 @@ func (nopCloser) Close() error { return nil }
 //     restart-loses-data behavior, so local `go run .` and token-less
 //     previews keep working unchanged.
 //
-// The CRM/agents surfaces keep their documented in-memory stores for now
+// The CRM entity stores keep their documented in-memory stores for now
 // (see docs/turso-migration-dry-run.md): users, leads, teams, suggestions,
 // and the audit ledger are Turso-backed; CRM/agents durability is the
 // flagged follow-up.
-func storesFromEnv(logger *log.Logger) (auth.UserStore, leads.Store, *crm.InMemoryStore, teams.Store, audit.Store, io.Closer, error) {
+func storesFromEnv(logger *log.Logger) (auth.UserStore, leads.Store, *companies.InMemoryStore, *contacts.InMemoryStore, *deals.InMemoryStore, *tasks.InMemoryStore, teams.Store, audit.Store, io.Closer, error) {
 	cfg := db.ConfigFromEnv()
 	if cfg.URL == "" {
 		logger.Println("DATABASE_URL not set — using in-memory stores; data is lost on restart")
 
-		return auth.NewInMemoryUserStore(), leads.NewInMemoryStore(), crm.NewInMemoryStore(),
+		return auth.NewInMemoryUserStore(), leads.NewInMemoryStore(),
+			companies.NewInMemoryStore(), contacts.NewInMemoryStore(), deals.NewInMemoryStore(), tasks.NewInMemoryStore(),
 			teams.NewInMemoryStore(), audit.NewInMemoryStore(), nopCloser{}, nil
 	}
 
 	database, err := db.Open(cfg)
 	if err != nil {
-		return nil, nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, nil, nil, nil, err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), migrateTimeout)
@@ -207,13 +222,14 @@ func storesFromEnv(logger *log.Logger) (auth.UserStore, leads.Store, *crm.InMemo
 	if err := db.Migrate(ctx, database); err != nil {
 		_ = database.Close()
 
-		return nil, nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, nil, nil, nil, err
 	}
 
 	logger.Println("libSQL stores active: migrations applied, data persists across restarts")
 
 	return auth.NewSQLUserStore(database, logger), leads.NewSQLStore(database, logger),
-		crm.NewInMemoryStore(), teams.NewSQLStore(database, logger), audit.NewSQLStore(database, logger),
+		companies.NewInMemoryStore(), contacts.NewInMemoryStore(), deals.NewInMemoryStore(), tasks.NewInMemoryStore(),
+		teams.NewSQLStore(database, logger), audit.NewSQLStore(database, logger),
 		database, nil
 }
 
@@ -425,7 +441,7 @@ func serverSecret() string {
 func main() {
 	port := portFromEnv(os.Getenv("PORT"))
 
-	userStore, leadsStore, crmStore, teamsStore, auditStore, closeStore, err := storesFromEnv(log.Default())
+	userStore, leadsStore, companiesStore, contactsStore, dealsStore, tasksStore, teamsStore, auditStore, closeStore, err := storesFromEnv(log.Default())
 	if err != nil {
 		// Error strings from the db package are credential-safe by
 		// construction: no URL, no token, no DSN ever appears.
@@ -435,7 +451,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + strconv.Itoa(port),
-		Handler:           NewMux(userStore, leadsStore, crmStore, teamsStore, auditStore, llm.NewHTTPClient(chatEndpoint(), llm.DefaultTimeout), serverSecret()),
+		Handler:           NewMux(userStore, leadsStore, companiesStore, contactsStore, dealsStore, tasksStore, teamsStore, auditStore, llm.NewHTTPClient(chatEndpoint(), llm.DefaultTimeout), serverSecret()),
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      writeTimeout,

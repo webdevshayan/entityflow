@@ -8,8 +8,8 @@ package agents
 import (
 	"fmt"
 
-	"github.com/webdevshayan/entityflow/apps/api/crm"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
+	"github.com/webdevshayan/entityflow/apps/api/tasks"
 )
 
 // Recency bands, in points out of 50: a lead touched in the last 3 days is
@@ -53,7 +53,7 @@ func runLeadScore(d *Dispatcher, tenant, entityType, entityID string) (string, a
 	var rows []leadScoreRow
 
 	if entityID != "" {
-		if entityType != string(crm.EntityLead) {
+		if entityType != string(tasks.EntityLead) {
 			return "", nil, 0, ErrEntityRequired
 		}
 		lead, err := d.leadStore.Get(tenant, entityID)

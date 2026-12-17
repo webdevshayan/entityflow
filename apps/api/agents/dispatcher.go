@@ -12,8 +12,11 @@ import (
 	"time"
 
 	"github.com/webdevshayan/entityflow/apps/api/audit"
-	"github.com/webdevshayan/entityflow/apps/api/crm"
+	"github.com/webdevshayan/entityflow/apps/api/companies"
+	"github.com/webdevshayan/entityflow/apps/api/contacts"
+	"github.com/webdevshayan/entityflow/apps/api/deals"
 	"github.com/webdevshayan/entityflow/apps/api/leads"
+	"github.com/webdevshayan/entityflow/apps/api/tasks"
 )
 
 // Registered agent names.
@@ -42,25 +45,33 @@ var (
 type agentFunc func(d *Dispatcher, tenant, entityType, entityID string) (summary string, output any, confidence float64, err error)
 
 // Dispatcher owns the agent registry, the shared stores, and the run log.
-// runs and ledger may be nil-safe interfaces: WithAudit wires the mutation
-// ledger (issue #64) — every completed run and every task an agent creates
-// lands in it.
+// The per-entity CRM stores are the interfaces the former shared crm Store
+// interface exposed, split per entity family (issue #71). runs and ledger
+// may be nil-safe interfaces: WithAudit wires the mutation ledger
+// (issue #64) — every completed run and every task an agent creates lands
+// in it.
 type Dispatcher struct {
-	crmStore  crm.Store
-	leadStore leads.Store
-	runs      RunStore
-	ledger    audit.Store
-	now       func() time.Time
+	companiesStore companies.Store
+	contactsStore  contacts.Store
+	dealsStore     deals.Store
+	tasksStore     tasks.Store
+	leadStore      leads.Store
+	runs           RunStore
+	ledger         audit.Store
+	now            func() time.Time
 }
 
 // NewDispatcher builds a dispatcher over the shared stores with its own
 // run log.
-func NewDispatcher(crmStore crm.Store, leadStore leads.Store) *Dispatcher {
+func NewDispatcher(companiesStore companies.Store, contactsStore contacts.Store, dealsStore deals.Store, tasksStore tasks.Store, leadStore leads.Store) *Dispatcher {
 	return &Dispatcher{
-		crmStore:  crmStore,
-		leadStore: leadStore,
-		runs:      NewInMemoryRunStore(),
-		now:       time.Now,
+		companiesStore: companiesStore,
+		contactsStore:  contactsStore,
+		dealsStore:     dealsStore,
+		tasksStore:     tasksStore,
+		leadStore:      leadStore,
+		runs:           NewInMemoryRunStore(),
+		now:            time.Now,
 	}
 }
 
@@ -189,8 +200,8 @@ func (d *Dispatcher) date(inDays int) string {
 // exact subject — the idempotence guard that keeps the automation rules
 // from double-firing on every run.
 func (d *Dispatcher) hasOpenTask(tenant, subject, entityType, entityID string) bool {
-	open, _, err := d.crmStore.ListTasks(tenant, crm.TaskFilter{
-		Status:     crm.TaskOpen,
+	open, _, err := d.tasksStore.ListTasks(tenant, tasks.TaskFilter{
+		Status:     tasks.TaskOpen,
 		EntityType: entityType,
 		EntityID:   entityID,
 	})

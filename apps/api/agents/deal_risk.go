@@ -9,7 +9,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/webdevshayan/entityflow/apps/api/crm"
+	"github.com/webdevshayan/entityflow/apps/api/deals"
+	"github.com/webdevshayan/entityflow/apps/api/tasks"
 )
 
 type dealRiskRow struct {
@@ -40,19 +41,19 @@ const (
 const highRiskFactor = 3 // idle >= threshold + threshold*highRiskFactor/2 → high
 
 func runDealRisk(d *Dispatcher, tenant, _, _ string) (string, any, float64, error) {
-	deals, total, err := d.crmStore.ListDeals(tenant, 1, 1000, "")
+	dealsList, total, err := d.dealsStore.List(tenant, 1, 1000, "")
 	if err != nil {
 		return "", nil, 0, err
 	}
-	for page := 2; len(deals) < total; page++ {
-		more, moreTotal, err := d.crmStore.ListDeals(tenant, page, 1000, "")
+	for page := 2; len(dealsList) < total; page++ {
+		more, moreTotal, err := d.dealsStore.List(tenant, page, 1000, "")
 		if err != nil {
 			return "", nil, 0, err
 		}
 		if len(more) == 0 {
 			break
 		}
-		deals = append(deals, more...)
+		dealsList = append(dealsList, more...)
 		if page*1000 >= moreTotal {
 			break
 		}
@@ -64,8 +65,8 @@ func runDealRisk(d *Dispatcher, tenant, _, _ string) (string, any, float64, erro
 	high := 0
 	complete := 0
 
-	for _, deal := range deals {
-		if deal.Stage == crm.StageWon || deal.Stage == crm.StageLost {
+	for _, deal := range dealsList {
+		if deal.Stage == deals.StageWon || deal.Stage == deals.StageLost {
 			continue
 		}
 		reviewed++
@@ -97,7 +98,7 @@ func runDealRisk(d *Dispatcher, tenant, _, _ string) (string, any, float64, erro
 					"close date %s has passed while the deal is still open", deal.CloseDate))
 			}
 		}
-		if deal.ValueCents >= highValueDealCents && !d.hasOpenTask(tenant, "", string(crm.EntityDeal), deal.ID) {
+		if deal.ValueCents >= highValueDealCents && !d.hasOpenTask(tenant, "", string(tasks.EntityDeal), deal.ID) {
 			row.Reasons = append(row.Reasons, "high-value deal with no open activities")
 		}
 
