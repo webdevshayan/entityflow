@@ -11,6 +11,17 @@ import { Icon } from '@/components/icons';
 // value must never appear in the DOM.
 const MASKED_KEY = '••••••••••••';
 
+// Issue #51 save guard (option (b) from the measured-evidence comment on the
+// issue thread): a cheap syntax-shape check over the two prefixes this very
+// surface names in its placeholder and copy (OpenRouter sk-or-, Gemini AIza).
+// It is NOT a validity claim — #9 forbids client-side validation and
+// fetch-on-save, so a saved key still reads "Key saved", never "valid". The
+// guard only stops an obviously malformed draft from being stored and names
+// the expected shape in the error instead of leaving Save silently enabled.
+const KEY_SHAPE_RE = /^(sk-or-|AIza)/;
+const SHAPE_ERROR_COPY =
+  'Key shape looks wrong: OpenRouter keys start with sk-or-, Gemini keys start with AIza.';
+
 // The #9 DoD requires copy that states plainly where the key lives and when
 // it is deleted — kept in one place so the promise and the behavior stay
 // glued together (restored verbatim from the pre-#42 component).
@@ -33,12 +44,18 @@ const STORAGE_POLICY_COPY =
  * The indicator is deliberately honest about validity: the key is never
  * validated client-side (#9 forbids fetch-on-save), so a saved key reads
  * "Key saved" — never "valid" — and the required hint stays until Save.
+ * The #51 save guard is a syntax-shape check only: Save is disabled while the
+ * draft cannot be a key and the error names the expected shape; it never
+ * claims validity and never touches the network.
  */
 export function ByokSettings() {
   const router = useRouter();
   const [draft, setDraft] = useState('');
   const [saved, setSaved] = useState(false);
   const [visible, setVisible] = useState(false);
+  // True only when the trimmed draft matches a key shape this surface names.
+  // An empty draft is simply "nothing typed yet" and keeps the required hint.
+  const draftOk = KEY_SHAPE_RE.test(draft.trim());
 
   useEffect(() => {
     setSaved(hasLlmKey());
@@ -87,7 +104,10 @@ export function ByokSettings() {
   };
 
   const handleSave = () => {
-    if (draft.trim() === '') {
+    // #51 guard: refuse a draft that cannot be a key. The disabled button
+    // makes this unreachable by pointer, the guard keeps it unreachable by
+    // keyboard form submission or any future programmatic caller.
+    if (!draftOk) {
       return;
     }
     saveLlmKey(draft.trim());
@@ -180,6 +200,11 @@ export function ByokSettings() {
               <Icon name="check_circle" className="w-[16px] h-[16px]" />
               <span>Key saved</span>
             </p>
+          ) : draft.trim() !== '' && !draftOk ? (
+            <p className="flex items-center gap-xs font-body text-body-sm text-error" role="status">
+              <Icon name="error" className="w-[16px] h-[16px]" />
+              <span>{SHAPE_ERROR_COPY}</span>
+            </p>
           ) : (
             <p className="flex items-center gap-xs font-body text-body-sm text-error">
               <Icon name="error" className="w-[16px] h-[16px]" />
@@ -244,7 +269,8 @@ export function ByokSettings() {
             <button
               type="button"
               onClick={handleSave}
-              className="inline-flex items-center justify-center h-[40px] px-md rounded-sm bg-light-primary text-light-on-primary font-label text-label-lg hover:opacity-90 transition-opacity duration-state-change"
+              disabled={!draftOk}
+              className="inline-flex items-center justify-center h-[40px] px-md rounded-sm bg-light-primary text-light-on-primary font-label text-label-lg hover:opacity-90 transition-opacity duration-state-change disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:opacity-50"
             >
               Save Key
             </button>
