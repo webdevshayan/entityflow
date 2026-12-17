@@ -20,7 +20,9 @@ vi.mock('next/navigation', () => ({
  * back into the DOM, never sent anywhere except as the X-LLM-API-Key header.
  */
 
-const TEST_KEY = 'sk-test-abc123';
+// Shape-valid fixture (#51): the surface names the two prefixes it accepts
+// (OpenRouter sk-or-, Gemini AIza), so the fixture must look like a real key.
+const TEST_KEY = 'sk-or-test-abc123';
 
 function typeAndSave(key: string) {
   const input = screen.getByLabelText('API Key') as HTMLInputElement;
@@ -85,6 +87,38 @@ describe('settings page — LLM API key modal (issue #42, keeps the #9 contracts
 
     fireEvent.click(screen.getByRole('button', { name: /save key/i }));
     expect(screen.getByText(/key saved/i)).toBeTruthy();
+    expect(screen.queryByText(/api key is valid/i)).toBeNull();
+  });
+
+  it('save is disabled while the draft cannot be a key, with a clear shape error (#51)', () => {
+    render(<SettingsPage />);
+
+    const save = screen.getByRole('button', { name: /save key/i }) as HTMLButtonElement;
+
+    // Empty draft: save is disabled and the required hint is the error.
+    expect(save.disabled).toBe(true);
+    expect(screen.getByText(/api key required to use ai features/i)).toBeTruthy();
+
+    // Malformed draft: still disabled, plus a shape error naming both prefixes.
+    fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'not-a-real-key' } });
+    expect(save.disabled).toBe(true);
+    expect(screen.getByText(/key shape looks wrong/i)).toBeTruthy();
+
+    // Well-formed draft: enabled, shape error gone, and still no validity claim.
+    fireEvent.change(screen.getByLabelText('API Key'), { target: { value: TEST_KEY } });
+    expect(save.disabled).toBe(false);
+    expect(screen.queryByText(/key shape looks wrong/i)).toBeNull();
+    expect(screen.queryByText(/api key is valid/i)).toBeNull();
+  });
+
+  it('a refused draft stores nothing and never claims saved (#51)', () => {
+    render(<SettingsPage />);
+
+    fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'garbage-draft' } });
+    fireEvent.click(screen.getByRole('button', { name: /save key/i }));
+
+    expect(sessionStorage.getItem(BYOK_STORAGE_KEY)).toBeNull();
+    expect(screen.queryByText(/key saved/i)).toBeNull();
     expect(screen.queryByText(/api key is valid/i)).toBeNull();
   });
 
